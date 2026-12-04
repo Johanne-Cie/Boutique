@@ -1,0 +1,66 @@
+# E-mails de commande : nouvelle commande (admin + .ics, confirmation client) et changements de statut.
+# Toutes les 10 minutes (GitHub peut retarder de 10 à 20 min, parfois plus) + lancement manuel.
+# Documentation : docs/EMAILS.md
+name: E-mails de commande
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simulation (DRY_RUN) : aucun e-mail envoyé, rien d'écrit dans Firestore"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read   # lire la conclusion de l'exécution précédente (alerte d'échec unique)
+
+# Jamais deux exécutions en même temps (la suivante attend la fin de la précédente)
+concurrency:
+  group: emails-commandes
+  cancel-in-progress: false
+
+jobs:
+  mails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scripts
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+
+      - name: Installation des dépendances
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Tests unitaires
+        run: npm test
+
+      - name: Envoi des e-mails
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: node send-mails.js
+
+      # Une seule alerte par série d'échecs (pas un e-mail toutes les 10 minutes)
+      - name: Alerte e-mail en cas d'échec
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+        run: |
+          PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow mails.yml --status completed --limit 1 --json conclusion --jq '.[0].conclusion' 2>/dev/null || true)
+          PREVIOUS_CONCLUSION="$PREV" node alert.js
