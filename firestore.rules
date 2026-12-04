@@ -1,0 +1,105 @@
+rules_version = '2';
+
+// Règles Firestore de Johanne & Cie.
+// ⚠️ Ce fichier était absent du dépôt : il est reconstitué à partir du code du site (js/*.js).
+// Le déployer REMPLACE les règles actuellement en place : firebase deploy --only firestore:rules
+// Les scripts GitHub Actions (firebase-admin, clé de service) ne sont pas soumis à ces règles.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Utilitaires ----------
+    function signedIn() { return request.auth != null; }
+    // Même définition que js/admin.js : e-mail admin, vérifié
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email == "pro.maxime.mons@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+    function isDate(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+
+    // ---------- Catalogue (lu par la boutique, modifié par l'admin) ----------
+    match /patisseries/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /categories/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------- Données privées de l'atelier ----------
+    match /couts/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /recettes/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // ---------- Réglages ----------
+    match /parametres/{docId} {
+      // fidelite et boutique : lisibles par tous (panier, compte, carte) ; prix : admin seulement
+      allow read: if docId in ["fidelite", "boutique"] || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // ---------- Favoris : chacun les siens ----------
+    match /clients/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // ---------- Commandes ----------
+    match /commandes/{orderId} {
+      // Lecture : le client ne voit que ses commandes (requête where userId == uid), l'admin voit tout
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+
+      // Création par un client connecté :
+      // - uniquement les champs envoyés par js/panier.js (aucun champ de notification : lastNotifiedStatus,
+      //   mailsSent, icsEvents… ne peuvent pas être fournis) ;
+      // - statut initial imposé « En attente », date de création = heure du serveur ;
+      // - la commande est rattachée au compte et à l'e-mail du client connecté.
+      allow create: if isAdmin() || (
+        signedIn()
+        && request.resource.data.keys().hasOnly([
+             "userId", "userEmail", "articles", "sousTotal", "remise", "total",
+             "dateRetrait", "datesRetrait", "notes", "statut", "createdAt"])
+        && request.resource.data.keys().hasAll(["userId", "userEmail", "articles", "total", "statut", "createdAt"])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userEmail == request.auth.token.get("email", "")
+        && request.resource.data.statut == "En attente"
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.articles is list
+        && request.resource.data.articles.size() > 0
+        && request.resource.data.articles.size() <= 100
+        && request.resource.data.total is number
+        && request.resource.data.total >= 0
+        && (!("sousTotal" in request.resource.data) || request.resource.data.sousTotal is number)
+        && (!("remise" in request.resource.data) || request.resource.data.remise == null || request.resource.data.remise is map)
+        && (!("dateRetrait" in request.resource.data) || isDate(request.resource.data.dateRetrait))
+        && (!("datesRetrait" in request.resource.data) || request.resource.data.datesRetrait is list)
+        && (!("notes" in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() <= 2000))
+      );
+
+      // Annulation par le client (js/client-orders.js) : seulement « Annulée », seulement ces 3 champs,
+      // et seulement tant que l'atelier n'a pas lancé la préparation. Le client ne peut jamais modifier
+      // les autres champs (statut vers une autre valeur, total, champs de notification…).
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.userId == request.auth.uid
+        && resource.data.statut in ["En attente", "Acceptée", "Confirmée"]
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["statut", "annuleeLe", "annuleePar"])
+        && request.resource.data.statut == "Annulée"
+        && request.resource.data.annuleePar == "client"
+        && request.resource.data.annuleeLe == request.time
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- État des scripts d'e-mails (meta/mailer, meta/dailyDigest) : jamais côté navigateur ----------
+    match /meta/{docId} {
+      allow read, write: if false;
+    }
+
+    // Tout le reste est refusé par défaut.
+  }
+}

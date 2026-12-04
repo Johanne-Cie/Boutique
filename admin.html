@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Administration — Johanne &amp; Cie</title>
+  <meta name="theme-color" content="#FDFBF7" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Johanne &amp; Cie" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <link rel="icon" type="image/x-icon" href="favicon.ico" sizes="48x48" />
+  <link rel="icon" type="image/png" href="icons/icon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Montserrat:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body class="bg-[#FDFBF7] text-[#2C2A29] antialiased selection:bg-[#2C2A29] selection:text-[#FDFBF7] min-h-screen flex flex-col">
+
+  <header class="border-b border-[#2C2A29]/15 bg-[#FDFBF7]">
+    <div class="max-w-6xl mx-auto px-4 sm:px-8 py-4 flex items-center justify-between gap-4">
+      <a href="index.html" class="block w-40 sm:w-48" aria-label="Retour à la boutique"><img src="assets/logo.svg" alt="Maison Johanne &amp; Cie" class="w-full h-auto" /></a>
+      <div class="flex items-center gap-3">
+        <span id="admin-user-badge" class="hidden sm:inline text-xs text-[#7F7973]"></span>
+        <a href="index.html" class="px-4 py-2 border border-[#2C2A29] text-xs uppercase tracking-[0.18em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Boutique</a>
+        <button id="signout-btn" type="button" class="hidden text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Déconnexion</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-10">
+
+    <!-- Verrouillage -->
+    <section id="admin-locked" class="max-w-md mx-auto py-12 text-center space-y-6 border border-[#2C2A29]/15 bg-white p-8">
+      <h1 class="font-serif text-3xl">Espace Restreint</h1>
+      <p id="admin-lock-msg" class="text-xs text-[#7F7973] leading-relaxed">Connectez-vous avec Google ou par lien e-mail avec l'adresse de l'administrateur.</p>
+      <button id="admin-login-google" type="button" class="w-full py-3 px-4 border border-[#2C2A29] bg-[#FDFBF7] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors text-xs uppercase tracking-[0.18em]">Se connecter avec Google</button>
+      <div class="relative flex py-1 items-center">
+        <div class="flex-grow border-t border-[#2C2A29]/15"></div>
+        <span class="flex-shrink mx-3 text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">ou par lien e-mail</span>
+        <div class="flex-grow border-t border-[#2C2A29]/15"></div>
+      </div>
+      <form id="admin-email-form" class="space-y-3">
+        <input type="email" id="admin-email" required autocomplete="email" placeholder="Adresse e-mail administrateur" class="inp" />
+        <button type="submit" class="w-full py-3 px-4 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.18em] hover:bg-[#43403E] transition-colors">Recevoir un lien de connexion</button>
+      </form>
+      <p id="admin-info" class="hidden text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-3"></p>
+    </section>
+
+    <!-- Tableau de bord -->
+    <section id="admin-dashboard" class="hidden space-y-10">
+      <div>
+        <span class="text-[10px] uppercase tracking-[0.25em] text-[#7F7973]">Administration Atelier</span>
+        <h1 class="font-serif text-3xl sm:text-4xl mt-1">Gestion de la Maison</h1>
+      </div>
+
+      <nav class="flex border-b border-[#2C2A29]/15 gap-6 sm:gap-8 overflow-x-auto">
+        <button type="button" data-tab="commandes" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Commandes <span id="pending-badge" class="hidden ml-1 bg-[#2C2A29] text-[#FDFBF7] text-[10px] px-1.5 py-0.5 rounded-full align-middle">0</span></button>
+        <button type="button" data-tab="patisseries" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Pâtisseries &amp; Stocks</button>
+        <button type="button" data-tab="categories" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Catégories</button>
+        <button type="button" data-tab="couts" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Prix de revient</button>
+        <button type="button" data-tab="parametres" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Paramètres</button>
+      </nav>
+
+      <!-- COMMANDES -->
+      <div id="tab-commandes" class="space-y-6">
+        <div id="notif-admin-banner" class="hidden flex flex-wrap items-center justify-between gap-3 border border-[#2C2A29]/25 bg-white px-4 py-3"></div>
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <h2 class="font-serif text-2xl">Commandes clients</h2>
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex border border-[#2C2A29]/25 text-[11px] uppercase tracking-[0.15em]">
+              <button type="button" data-order-view="commande" class="order-view-btn px-3 py-2">Par commande</button>
+              <button type="button" data-order-view="jour" class="order-view-btn px-3 py-2">Par jour</button>
+            </div>
+            <select id="order-filter" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+          </div>
+        </div>
+        <div id="orders-list" class="space-y-4"></div>
+      </div>
+
+      <!-- PÂTISSERIES -->
+      <div id="tab-patisseries" class="hidden space-y-8">
+        <div class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8">
+          <h2 id="product-form-title" class="font-serif text-2xl mb-6">Ajouter une pâtisserie</h2>
+          <form id="product-form" class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <input type="hidden" id="prod-edit-id" />
+            <div>
+              <label class="lbl" for="prod-nom">Nom de la création</label>
+              <input type="text" id="prod-nom" required placeholder="Ex : Saint-Honoré Vanille" class="inp" />
+            </div>
+            <div>
+              <label class="lbl" for="prod-categorie">Catégorie</label>
+              <select id="prod-categorie" class="inp"></select>
+            </div>
+            <fieldset class="sm:col-span-2 border border-[#D9C29A] bg-[#FFFBF2] p-4 space-y-2">
+              <legend class="lbl px-1">Catégories spéciales &mdash; en plus de la catégorie</legend>
+              <div id="prod-speciales" class="flex flex-wrap gap-x-6 gap-y-2"></div>
+              <p class="text-xs text-[#7F7973]">La pâtisserie reste dans sa catégorie et apparaît aussi, pendant la période, dans la catégorie spéciale cochée (affichée en tête de la carte).</p>
+            </fieldset>
+            <div>
+              <label class="lbl" for="prod-prix">Prix (&euro;)</label>
+              <input type="number" step="0.01" min="0" id="prod-prix" required placeholder="38.00" class="inp" />
+            </div>
+            <div>
+              <label class="lbl" for="prod-statut">Stock</label>
+              <select id="prod-statut" class="inp">
+                <option value="Disponible">Disponible</option>
+                <option value="Épuisé">Épuisé</option>
+                <option value="Hors-Saison">Hors-Saison (retirée manuellement)</option>
+              </select>
+            </div>
+            <div class="sm:col-span-2 border border-dashed border-violet-300 bg-violet-50/50 p-4">
+              <label class="flex items-start gap-3 text-sm"><input type="checkbox" id="prod-brouillon" class="w-4 h-4 mt-0.5 accent-[#2C2A29]" />
+                <span><strong>Brouillon</strong> &mdash; invisible en boutique
+                  <span class="block text-xs text-[#7F7973] mt-0.5">La pâtisserie reste ici, en admin, mais les clients ne la voient nulle part (carte, fiche, panier). Décochez pour la publier.</span></span>
+              </label>
+            </div>
+            <div>
+              <label class="lbl" for="prod-revient">Prix de revient (&euro;) &mdash; privé</label>
+              <input type="number" step="0.01" min="0" id="prod-revient" placeholder="Ex : 14.50" class="inp" />
+              <p class="text-xs text-[#7F7973] mt-1">Jamais visible des clients. Une modification est ajoutée à l'historique (onglet « Prix de revient »). Un prix de vente vous est proposé dès la saisie (réglage dans « Paramètres »).</p>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="lbl" for="prod-recette">Lien vers la recette &mdash; privé</label>
+              <input type="text" inputmode="url" spellcheck="false" id="prod-recette" placeholder="Ex : https://docs.google.com/…" class="inp" autocomplete="off" />
+              <p class="text-xs text-[#7F7973] mt-1">Jamais visible des clients. Affiché uniquement ici, dans la liste des pâtisseries et à côté des articles des commandes.</p>
+              <p id="recettes-error" class="hidden text-xs text-red-700 mt-1">Lecture des recettes refusée. Ajoutez la collection « recettes » aux règles Firestore (réservée à l'administrateur).</p>
+            </div>
+            <div class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-3 bg-[#FDFBF7]">
+              <span class="lbl">Le prix correspond à</span>
+              <div class="grid grid-cols-3 gap-4">
+                <div><label class="lbl" for="prod-pour-nombre">Nombre</label><input type="number" min="1" step="1" id="prod-pour-nombre" placeholder="Ex : 4" class="inp" /></div>
+                <div><label class="lbl" for="prod-pour-max">Jusqu'à (optionnel)</label><input type="number" min="1" step="1" id="prod-pour-max" placeholder="Ex : 6" class="inp" /></div>
+                <div><label class="lbl" for="prod-pour-unite">Unité</label>
+                  <select id="prod-pour-unite" class="inp"><option value="personnes">Personnes</option><option value="pieces">Pièces</option></select>
+                </div>
+              </div>
+              <p class="text-xs text-[#7F7973]">Affiché à côté du prix sur la carte et sur la fiche : « Pour 4 personnes », « Pour 6 à 8 personnes », « Pour 12 pièces ». Laissez « Nombre » vide pour ne rien afficher.</p>
+            </div>
+            <div class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-3 bg-[#FDFBF7]">
+              <label class="lbl" for="prod-saison-mode">Saisonnalité</label>
+              <select id="prod-saison-mode" class="inp">
+                <option value="toujours">Toute l'année</option>
+                <option value="periode">Uniquement sur une période</option>
+              </select>
+              <div id="prod-saison-range" class="hidden grid grid-cols-2 gap-4">
+                <div><label class="lbl" for="prod-saison-debut">Du mois de</label><select id="prod-saison-debut" class="inp"></select></div>
+                <div><label class="lbl" for="prod-saison-fin">Au mois de</label><select id="prod-saison-fin" class="inp"></select></div>
+                <p class="col-span-2 text-xs text-[#7F7973]">Hors de cette période, la création reste visible en « Précommande » : les clients peuvent la commander à l'avance, mais seulement pour une date située dans la saison. Les périodes à cheval sur deux années fonctionnent (ex. novembre → février).</p>
+              </div>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="lbl" for="prod-image">Image principale (URL, optionnel)</label>
+              <input type="url" id="prod-image" placeholder="https://..." class="inp" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="lbl" for="prod-images">Images supplémentaires (une URL par ligne)</label>
+              <textarea id="prod-images" rows="2" placeholder="https://...&#10;https://..." class="inp"></textarea>
+              <p class="text-xs text-[#7F7973] mt-1">Elles forment la galerie de la fiche produit, avec l'image principale en premier.</p>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="lbl" for="prod-desc">Description courte</label>
+              <textarea id="prod-desc" rows="2" placeholder="Affichée sur la carte et en haut de la fiche..." class="inp"></textarea>
+            </div>
+            <div class="sm:col-span-2">
+              <label class="lbl" for="prod-tag-input">Tags</label>
+              <div class="inp flex flex-wrap items-center gap-2 !py-2 focus-within:border-[#2C2A29]">
+                <div id="prod-tags" class="contents"></div>
+                <input type="text" id="prod-tag-input" list="prod-tag-suggestions" maxlength="30" autocomplete="off"
+                  placeholder="Ex : chocolat, sans gluten" class="flex-1 min-w-[10rem] bg-transparent focus:outline-none text-sm py-0.5" />
+                <datalist id="prod-tag-suggestions"></datalist>
+              </div>
+              <p class="text-xs text-[#7F7973] mt-1">Entrée ou virgule pour ajouter un tag. Affichés sur les cartes ; les clients peuvent filtrer la carte par tag (réglable dans Paramètres).</p>
+              <div id="prod-tag-existing" class="hidden mt-2 flex flex-wrap items-center gap-1.5 text-xs"></div>
+            </div>
+
+            <fieldset class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-3 bg-[#FDFBF7]">
+              <legend class="px-2 text-[11px] uppercase tracking-[0.18em]">Parfums (optionnel)</legend>
+              <p class="text-xs text-[#7F7973]">Pour une recette déclinée en plusieurs parfums (ex. bûche roulée) : le client choisit son parfum sur la carte ou la fiche produit. Chaque parfum a son prix (vide = prix de la pâtisserie) et peut avoir sa photo, sa description courte et sa composition, affichées quand il est choisi (vides = celles de la pâtisserie). Sans parfum, la pâtisserie se commande comme d'habitude.</p>
+              <div id="prod-parfums" class="space-y-3"></div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="prod-parfum-add" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">+ Ajouter un parfum</button>
+                <div id="prod-parfum-existing" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
+              </div>
+            </fieldset>
+
+            <fieldset class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-4 bg-[#FDFBF7]">
+              <legend class="px-2 text-[11px] uppercase tracking-[0.18em]">Fiche produit (détails)</legend>
+              <div>
+                <label class="lbl" for="prod-conservation">Avertissement / conservation</label>
+                <input type="text" id="prod-conservation" placeholder="Ex : À consommer le jour de l'achat" class="inp" />
+              </div>
+              <div>
+                <label class="lbl" for="prod-composition">Composition</label>
+                <textarea id="prod-composition" rows="3" placeholder="Ex : Pâte feuilletée caramélisée, petits choux garnis à la vanille surmontés de chantilly vanillée." class="inp"></textarea>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div><label class="lbl" for="prod-parts">Nombre de parts / pièces</label><input type="text" id="prod-parts" placeholder="Ex : 4 (parts, ou pièces si l'unité est « Pièces »)" class="inp" /></div>
+                <div><label class="lbl" for="prod-poids">Poids</label><input type="text" id="prod-poids" placeholder="Ex : 560 g" class="inp" /></div>
+              </div>
+              <div>
+                <label class="lbl" for="prod-prep">Aux fourneaux (jours avant le retrait)</label>
+                <input type="number" id="prod-prep" min="0" max="60" step="1" placeholder="1 (la veille)" class="inp" aria-describedby="prod-prep-aide" />
+                <p id="prod-prep-aide" class="mt-1 text-[11px] text-[#7F7973]">Sert à l'agenda de l'atelier (fichier .ics des e-mails automatiques). Vide = 1 jour. Ex. : bûche glacée 3 ou 4.</p>
+              </div>
+              <div>
+                <span class="lbl">Allergènes présents</span>
+                <div id="prod-allergenes" class="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-sm"></div>
+              </div>
+            </fieldset>
+            <div class="sm:col-span-2 flex gap-4">
+              <button type="submit" id="prod-submit-btn" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Enregistrer la pâtisserie</button>
+              <button type="button" id="prod-cancel-edit" class="hidden px-6 py-3 border border-[#2C2A29] text-xs uppercase tracking-[0.2em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Annuler</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <h3 class="font-serif text-2xl">Catalogue actuel <span id="best-count" class="font-sans text-xs text-[#7F7973] ml-2"></span></h3>
+            <div class="flex flex-wrap gap-3">
+              <input type="search" id="prod-search" placeholder="Rechercher (nom ou tag)..." class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]" />
+              <select id="prod-filter-cat" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+            </div>
+          </div>
+          <div id="admin-products-list" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+        </div>
+      </div>
+
+      <!-- CATÉGORIES -->
+      <div id="tab-categories" class="hidden space-y-8">
+        <div class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 max-w-xl">
+          <h2 class="font-serif text-2xl mb-6">Ajouter une catégorie</h2>
+          <form id="category-form" class="space-y-4">
+            <div>
+              <label class="lbl" for="cat-nom">Nom de la catégorie</label>
+              <input type="text" id="cat-nom" required placeholder="Ex : Entremets" class="inp" />
+            </div>
+            <div>
+              <label class="lbl" for="cat-ordre">Ordre d'affichage</label>
+              <input type="number" id="cat-ordre" value="1" required class="inp" />
+            </div>
+            <div class="border border-[#D9C29A] bg-[#FFFBF2] p-4 space-y-4">
+              <label class="flex items-start gap-3 text-sm"><input type="checkbox" id="cat-speciale" class="w-4 h-4 mt-0.5 accent-[#2C2A29]" />
+                <span><strong>Catégorie spéciale</strong> &mdash; temporaire, en tête de la carte
+                  <span class="block text-xs text-[#7F7973] mt-0.5">Ex. « Noël » en décembre. Les pâtisseries cochées y apparaissent pendant la période, et restent aussi dans leur catégorie habituelle.</span></span>
+              </label>
+              <div id="cat-speciale-fields" class="hidden space-y-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <span class="lbl">Visible à partir du</span>
+                    <div class="flex gap-2"><select id="cat-debut-jour" class="inp" aria-label="Jour de début"></select><select id="cat-debut-mois" class="inp" aria-label="Mois de début"></select></div>
+                  </div>
+                  <div>
+                    <span class="lbl">Jusqu'au (inclus)</span>
+                    <div class="flex gap-2"><select id="cat-fin-jour" class="inp" aria-label="Jour de fin"></select><select id="cat-fin-mois" class="inp" aria-label="Mois de fin"></select></div>
+                  </div>
+                </div>
+                <p class="text-xs text-[#7F7973]">Chaque année, aux mêmes dates. Une période peut passer d'une année à l'autre (ex. 15 décembre → 6 janvier).</p>
+                <div>
+                  <label class="lbl" for="cat-animation">Animation</label>
+                  <select id="cat-animation" class="inp"></select>
+                  <p id="cat-animation-hint" class="text-xs text-[#7F7973] mt-1"></p>
+                </div>
+              </div>
+            </div>
+            <button type="submit" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Créer la catégorie</button>
+          </form>
+        </div>
+        <div class="space-y-4">
+          <h3 class="font-serif text-2xl">Catégories existantes</h3>
+          <p class="text-xs text-[#7F7973] max-w-2xl leading-relaxed">Une catégorie supprimée ou masquée n'apparaît plus en boutique : les pâtisseries qui y sont rattachées passent automatiquement dans « Autre », toujours affichée en dernier.</p>
+          <div id="admin-categories-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </div>
+        <div id="admin-special-wrap" class="hidden space-y-4">
+          <h3 class="font-serif text-2xl">Catégories spéciales</h3>
+          <p class="text-xs text-[#7F7973] max-w-2xl leading-relaxed">Affichées en tête de la carte pendant leur période, chaque année. Pour y mettre une pâtisserie : « Modifier » la pâtisserie, puis cocher la catégorie spéciale. « Aperçu » ouvre la boutique avec la catégorie affichée, même hors période (visible de vous seul).</p>
+          <div id="admin-special-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        </div>
+      </div>
+
+      <!-- PRIX DE REVIENT (privé) -->
+      <div id="tab-couts" class="hidden space-y-8">
+        <div class="space-y-2">
+          <h2 class="font-serif text-2xl">Prix de revient</h2>
+          <p class="text-xs text-[#7F7973] max-w-2xl leading-relaxed">Données privées, stockées dans une collection réservée à l'administrateur : elles ne sont jamais envoyées à la boutique. Chaque modification est conservée avec sa date pour suivre l'évolution de vos coûts.</p>
+          <p id="costs-error" class="hidden text-xs text-red-700">Lecture des prix de revient refusée. Déployez les règles Firestore (firestore.rules) : la collection « couts » doit y figurer.</p>
+        </div>
+        <div id="costs-summary" class="grid grid-cols-1 sm:grid-cols-3 gap-4"></div>
+        <div id="costs-panel" class="hidden"></div>
+        <div class="bg-white border border-[#2C2A29]/15 p-5 sm:p-6 space-y-3">
+          <h3 class="font-serif text-xl">Évolution globale des coûts</h3>
+          <div id="costs-global"></div>
+        </div>
+        <div id="costs-table"></div>
+      </div>
+
+      <!-- PARAMÈTRES -->
+      <div id="tab-parametres" class="hidden space-y-8">
+        <h2 class="font-serif text-2xl">Paramètres</h2>
+
+        <form id="pricing-form" class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-5 max-w-3xl">
+          <div>
+            <h3 class="font-serif text-xl">Prix de vente suggéré</h3>
+            <p class="text-xs text-[#7F7973] mt-1 leading-relaxed">Dès qu'un prix de revient est saisi (création, modification d'une pâtisserie ou onglet « Prix de revient »), une fenêtre propose un prix de vente calculé avec ces réglages. Données privées : jamais lues par la boutique.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div><label class="lbl" for="set-taux">Taux (%)</label><input type="number" id="set-taux" min="1" max="500" step="0.5" required class="inp" /></div>
+            <div>
+              <label class="lbl" for="set-mode">Appliqué comme</label>
+              <select id="set-mode" class="inp">
+                <option value="majoration">Majoration du revient</option>
+                <option value="marge">Marge sur le prix de vente</option>
+              </select>
+            </div>
+            <div>
+              <label class="lbl" for="set-arrondi">Arrondi au plus proche</label>
+              <select id="set-arrondi" class="inp">
+                <option value="0.5">0,50 €</option>
+                <option value="1">1 €</option>
+              </select>
+            </div>
+          </div>
+          <p id="pricing-example" class="text-xs bg-[#FDFBF7] border border-[#2C2A29]/10 p-3 leading-relaxed"></p>
+          <button type="submit" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Enregistrer</button>
+        </form>
+
+        <form id="loyalty-form" class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-5 max-w-3xl">
+          <div>
+            <h3 class="font-serif text-xl">Programme de fidélité</h3>
+            <p class="text-xs text-[#7F7973] mt-1 leading-relaxed">1 € dépensé = 1 point (arrondi à l'inférieur). Les points sont gagnés quand vous acceptez une commande ; une commande refusée ou annulée ne rapporte rien et rend les points utilisés.</p>
+          </div>
+          <label class="flex items-center gap-3 text-sm"><input type="checkbox" id="loy-actif" class="w-4 h-4 accent-[#2C2A29]" /> Programme actif (visible des clients)</label>
+          <div>
+            <label class="lbl" for="loy-description">Présentation du programme (affichée aux clients)</label>
+            <textarea id="loy-description" rows="5" class="inp" placeholder="Ex : Merci de votre fidélité ! Chaque euro dépensé à la Maison vous rapporte un point..."></textarea>
+          </div>
+          <div class="space-y-2">
+            <span class="lbl">Récompenses</span>
+            <div id="loy-paliers" class="space-y-2"></div>
+            <button type="button" data-action="loy-add" class="text-[11px] uppercase tracking-[0.15em] underline">Ajouter une récompense</button>
+            <p class="text-xs text-[#7F7973]">Une seule récompense par commande, choisie par le client dans son panier.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+            <div>
+              <label class="lbl" for="loy-validite">Validité des points (jours glissants)</label>
+              <input type="number" id="loy-validite" min="0" step="1" class="inp" placeholder="0" />
+            </div>
+            <p class="text-xs text-[#7F7973] pb-2">0 ou vide : les points n'expirent jamais. Ex. 30 : chaque point disparaît 30 jours après la commande qui l'a rapporté.</p>
+          </div>
+          <button type="submit" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Enregistrer</button>
+        </form>
+
+        <form id="shop-form" class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-5 max-w-3xl">
+          <div>
+            <h3 class="font-serif text-xl">Boutique</h3>
+            <p class="text-xs text-[#7F7973] mt-1 leading-relaxed">Les tags restent affichés sur les cartes dans tous les cas. Sans le filtre, ils ne sont plus cliquables.</p>
+          </div>
+          <label class="flex items-center gap-3 text-sm"><input type="checkbox" id="shop-filtre-tags" class="w-4 h-4 accent-[#2C2A29]" /> Afficher la liste « Filtrer par tag » sous les catégories</label>
+          <button type="submit" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Enregistrer</button>
+        </form>
+
+        <div class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-2 max-w-3xl">
+          <h3 class="font-serif text-xl">Alertes de commande</h3>
+          <div id="notif-admin" class="space-y-3 leading-relaxed"></div>
+          <p class="text-xs text-[#7F7973]">À activer sur chaque appareil (ordinateur, téléphone). Les commandes reçues pendant que l'administration était fermée sont signalées à sa prochaine ouverture.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-[#2C2A29]/15 py-6 text-center text-[11px] uppercase tracking-[0.25em] text-[#7F7973]">Maison Johanne &amp; Cie &mdash; Administration</footer>
+  <!-- Popup : proposition de prix de vente après saisie d'un prix de revient -->
+  <div id="price-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="price-modal-title">
+    <div data-action="price-skip" class="absolute inset-0 bg-[#2C2A29]/50"></div>
+    <div id="price-modal-body" class="relative w-full max-w-md bg-[#FDFBF7] border border-[#2C2A29] p-6 sm:p-8 space-y-5 shadow-xl"></div>
+  </div>
+
+  <!-- Popup : choix des articles retirés par le client -->
+  <div id="pickup-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="pickup-modal-title">
+    <div data-action="pickup-cancel" class="absolute inset-0 bg-[#2C2A29]/50"></div>
+    <div id="pickup-modal-body" class="relative w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[#FDFBF7] border border-[#2C2A29] p-6 sm:p-8 space-y-5 shadow-xl"></div>
+  </div>
+
+  <div id="toast" class="fixed bottom-6 right-6 z-50 bg-[#2C2A29] text-[#FDFBF7] px-5 py-3 text-xs uppercase tracking-[0.18em] shadow-lg translate-y-20 opacity-0 transition-all duration-300 pointer-events-none"></div>
+
+  <style>
+    .lbl { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.18em; margin-bottom:.375rem; }
+    .inp { width:100%; padding:.625rem .875rem; font-size:.875rem; border:1px solid rgba(44,42,41,.3); background:#FDFBF7; }
+    .inp:focus { outline:none; border-color:#2C2A29; }
+    .tab-btn { border-color:transparent; color:#7F7973; }
+    .tab-btn.is-active { border-color:#2C2A29; color:#2C2A29; font-weight:500; }
+    .order-view-btn.is-active { background:#2C2A29; color:#FDFBF7; }
+  </style>
+
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>
