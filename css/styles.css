@@ -1,0 +1,206 @@
+body {
+  font-family: 'Montserrat', sans-serif;
+}
+
+.font-serif {
+  font-family: 'Cormorant Garamond', 'Times New Roman', serif;
+}
+
+.product-card {
+  transition: transform 0.25s ease, border-color 0.25s ease;
+}
+
+.product-card:hover {
+  border-color: #2C2A29;
+}
+
+/* Cartes d'une catégorie : elles passent à la ligne
+   (3 par ligne sur grand écran, 2 sur tablette, 1 sur mobile).
+   Mobile : chaque carte est centrée. Tablette / ordinateur : alignées à gauche, comme avant. */
+.row-section { position: relative; }
+
+.row-grid {
+  --gap: 2rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--gap);
+}
+
+.row-card { box-sizing: border-box; flex: 0 1 100%; max-width: 30rem; min-width: 0; }
+@media (max-width: 723px)  { .row-grid { --gap: 1.5rem; } }
+@media (min-width: 724px)  {
+  .row-grid { justify-content: flex-start; }
+  .row-card { flex-basis: calc((100% - var(--gap)) / 2); max-width: calc((100% - var(--gap)) / 2); }
+}
+@media (min-width: 1024px) {
+  .row-card { flex-basis: calc((100% - 2 * var(--gap)) / 3); max-width: calc((100% - 2 * var(--gap)) / 3); }
+}
+
+/* Favoris : cœur sur les cartes et la fiche produit */
+.fav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background: rgba(253, 251, 247, 0.92);
+  border: 1px solid rgba(44, 42, 41, 0.2);
+  color: #2C2A29;
+  cursor: pointer;
+  transition: border-color 0.2s, transform 0.15s;
+}
+.fav-btn svg { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.fav-btn:hover { border-color: #2C2A29; }
+.fav-btn.is-on { color: #A3243B; border-color: #A3243B; }
+.fav-btn.is-on svg { fill: currentColor; }
+.fav-btn:active { transform: scale(0.92); }
+.fav-btn:focus-visible { outline: 2px solid #2C2A29; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .fav-btn { transition: none; } .fav-btn:active { transform: none; } }
+
+/* Message en tête de page (ex. après « Recommander ») */
+.flash { border: 1px solid; padding: 1rem 1.25rem; font-size: 0.8125rem; line-height: 1.6; }
+.flash-info { background: #F4F0E8; border-color: rgba(44, 42, 41, 0.25); }
+.flash-warn { background: #FFFBEB; border-color: #FCD34D; color: #78350F; }
+
+/* Tags : pastilles sur les cartes et filtre de la boutique */
+.tag-chip {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid rgba(44, 42, 41, 0.22);
+  font-size: 11px;
+  line-height: 1.5;
+  color: #2C2A29;
+  background: #FDFBF7;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+button.tag-chip { cursor: pointer; }
+button.tag-chip:hover { border-color: #2C2A29; }
+.tag-chip.is-on { background: #2C2A29; border-color: #2C2A29; color: #FDFBF7; }
+.tag-chip:focus-visible, .tag-select:focus-visible { outline: 2px solid #2C2A29; outline-offset: 2px; }
+
+.tag-select {
+  min-width: 12rem;
+  max-width: 60vw;
+  padding: 0.45rem 2rem 0.45rem 0.75rem;
+  font-size: 0.8125rem;
+  color: #2C2A29;
+  background: #FDFBF7 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%232C2A29' stroke-width='1.3'/%3E%3C/svg%3E") no-repeat right 0.75rem center / 0.65rem;
+  border: 1px solid rgba(44, 42, 41, 0.3);
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 0;
+}
+.tag-select:hover { border-color: #2C2A29; }
+.tag-select.is-on { border-color: #2C2A29; }
+
+/* Parfums : liste déroulante des cartes, choix sur la fiche produit */
+.parfum-select { min-width: 0; font-size: 0.75rem; }
+.parfum-select.parfum-missing { border-color: #B91C1C; outline: 2px solid #B91C1C; outline-offset: 1px; }
+.parfum-choices.parfum-missing { outline: 2px solid #B91C1C; outline-offset: 4px; }
+.parfum-opt {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.45rem 0.75rem 0.45rem 0.45rem;
+  border: 1px solid rgba(44, 42, 41, 0.25);
+  background: #FDFBF7; color: #2C2A29;
+  font-size: 0.8125rem; text-align: left;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+.parfum-opt:hover:not(:disabled) { border-color: #2C2A29; }
+.parfum-opt[aria-pressed="true"] { background: #2C2A29; border-color: #2C2A29; color: #FDFBF7; }
+.parfum-opt:disabled { opacity: 0.5; cursor: not-allowed; }
+.parfum-opt:focus-visible { outline: 2px solid #2C2A29; outline-offset: 2px; }
+.parfum-opt img, .parfum-opt .parfum-dot { width: 2.25rem; height: 2.25rem; object-fit: cover; flex-shrink: 0; background: #F4F0E8; }
+
+/* ---------------------------------------------------------------
+   Catégories spéciales (ex. Noël) : en tête de carte, pendant leur période
+   --------------------------------------------------------------- */
+:root {
+  --gold: #B08948;          /* doré chaud, assez sombre pour rester lisible sur le crème */
+  --gold-soft: #D9C29A;
+}
+
+/* Les effets débordent sur toute la largeur de l'écran : pas de barre de défilement horizontale.
+   `clip` (et non `hidden`) ne casse pas les barres collantes (position: sticky). */
+body { overflow-x: clip; }
+
+.special-section { position: relative; padding-bottom: 0.5rem; }
+.special-section > :not(.fx-layer) { position: relative; z-index: 1; }
+
+.special-head { text-align: center; padding: 0.5rem 1rem 2rem; }
+.special-title {
+  font-family: 'Cormorant Garamond', 'Times New Roman', serif;
+  font-weight: 500;
+  font-size: clamp(2rem, 4.5vw, 3rem);
+  line-height: 1.1;
+  color: #2C2A29;
+}
+.special-sub {
+  margin-top: 0.75rem;
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #7F7973;
+}
+/* Fin filet doré sous le titre, avec un losange au centre */
+.special-rule {
+  display: flex; align-items: center; justify-content: center; gap: 0.75rem;
+  margin: 1rem auto 0; max-width: 14rem; color: var(--gold);
+}
+.special-rule::before, .special-rule::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: 0.55; }
+.special-rule span { width: 5px; height: 5px; transform: rotate(45deg); background: currentColor; }
+
+.special-preview {
+  display: inline-block; margin-top: 1rem; padding: 0.3rem 0.75rem;
+  border: 1px dashed var(--gold); color: #6B5225; background: #FFFBF2;
+  font-size: 11px; letter-spacing: 0.08em;
+}
+
+/* Bouton de la catégorie spéciale dans la barre : liseré doré quand il n'est pas actif */
+.cat-btn-special:not(.is-active) { border-color: var(--gold-soft) !important; }
+.cat-btn-special:not(.is-active):hover { border-color: var(--gold) !important; }
+
+/* Calque d'effet (canvas) : pleine largeur, derrière les cartes, fondu en haut et en bas */
+.fx-layer {
+  position: absolute;
+  z-index: 0;
+  top: -2.5rem;
+  bottom: -2.5rem;
+  left: calc(50% - 50vw);
+  width: 100vw;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%);
+}
+.fx-layer.is-on { opacity: 1; }
+.fx-layer canvas { display: block; width: 100%; height: 100%; }
+
+/* « Reflet doré » : liseré doré sur les cartes, et un reflet de lumière qui traverse la photo
+   de temps en temps (décalé d'une carte à l'autre, une fois toutes les ~9 s) */
+.special-section[data-special-fx="reflet"] .row-card { border-color: var(--gold-soft); }
+.special-section[data-special-fx="reflet"] .row-card:hover { border-color: var(--gold); }
+.special-section[data-special-fx="reflet"] .card-photo::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 246, 224, 0) 25%, rgba(255, 244, 218, 0.55) 50%, rgba(255, 246, 224, 0) 75%, transparent 100%);
+  transform: translateX(-160%) skewX(-12deg);
+  animation: fx-sheen 9s ease-in-out infinite;
+  animation-delay: calc(var(--i, 0) * 0.45s + 1.2s);
+  mix-blend-mode: soft-light;
+}
+@keyframes fx-sheen {
+  0%   { transform: translateX(-160%) skewX(-12deg); }
+  22%  { transform: translateX(320%) skewX(-12deg); }
+  100% { transform: translateX(320%) skewX(-12deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-layer { transition: none; }
+  .special-section[data-special-fx="reflet"] .card-photo::after { animation: none; display: none; }
+}
