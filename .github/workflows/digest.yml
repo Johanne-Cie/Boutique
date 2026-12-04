@@ -1,0 +1,105 @@
+# Récap du soir pour l'admin, tous les jours à 19 h (heure de Paris), même à 0 commande.
+# Le cron GitHub est en UTC et ignore l'heure d'été : on déclenche à 17:00 ET 18:00 UTC,
+# le script n'envoie qu'à 19 h à Paris (été : 17:00 UTC ; hiver : 18:00 UTC), une fois par jour.
+# Ce workflow maintient aussi les deux workflows planifiés actifs (keepalive + heartbeat hebdomadaire).
+# Documentation : docs/EMAILS.md
+name: Récap du soir
+
+on:
+  schedule:
+    - cron: "0 17 * * *"
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Simulation (DRY_RUN) : le récap est affiché dans le journal, pas envoyé"
+        type: boolean
+        default: false
+      force:
+        description: "Envoyer même s'il n'est pas 19 h (compte comme le récap du jour)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # commit hebdomadaire de .github/heartbeat
+  actions: write    # réactivation des workflows planifiés (keepalive)
+
+concurrency:
+  group: recap-du-soir
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/package-lock.json
+
+      - name: Installation des dépendances
+        working-directory: scripts
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Récap du soir
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+          FORCE_DIGEST: ${{ inputs.force && 'true' || 'false' }}
+        run: node daily-digest.js
+
+      # Keepalive : réactive explicitement les deux workflows planifiés.
+      # Non documenté officiellement comme remise à zéro du compteur de 60 jours : voir l'étape suivante.
+      - name: Keepalive des workflows planifiés
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in mails.yml digest.yml; do
+            if gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable" --silent; then
+              echo "Workflow $wf : actif"
+            else
+              echo "::warning::Réactivation de $wf impossible (droits actions: write ?)"
+            fi
+          done
+
+      # Garantie : un commit (= activité du dépôt, documentée) au plus une fois par semaine.
+      - name: Heartbeat hebdomadaire (.github/heartbeat)
+        if: always() && github.event_name == 'schedule'
+        run: |
+          f=.github/heartbeat
+          now=$(date -u +%s)
+          last=0
+          if [ -f "$f" ]; then last=$(date -u -d "$(head -n1 "$f")" +%s 2>/dev/null || echo 0); fi
+          if [ $((now - last)) -lt $((6 * 86400)) ]; then
+            echo "Heartbeat récent : rien à faire."
+            exit 0
+          fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > "$f"
+          echo "Fichier mis à jour automatiquement par .github/workflows/digest.yml pour garder les workflows planifiés actifs." >> "$f"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$f"
+          git commit -m "chore: heartbeat hebdomadaire des workflows planifiés [skip ci]"
+          git pull --rebase --quiet || true
+          git push || echo "::warning::Push du heartbeat impossible (branche protégée ?)"
+
+      - name: Alerte e-mail en cas d'échec
+        if: failure()
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+        run: |
+          PREV=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow digest.yml --status completed --limit 1 --json conclusion --jq '.[0].conclusion' 2>/dev/null || true)
+          PREVIOUS_CONCLUSION="$PREV" node alert.js
