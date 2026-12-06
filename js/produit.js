@@ -5,7 +5,7 @@ import {
   productImages, productUrl, formatParts, isPieces, formatPrixPour,
   isOrderable, isPreorder, preorderLabel, seasonWindow, formatDateFR,
   productParfums, findParfum, formatDisplayPrice, imagesForParfum, defaultParfum,
-  descriptionForParfum, compositionForParfum
+  descriptionForParfum, compositionForParfum, prepDays, earliestPickupISO, formatPrepDays
 } from "./catalog.js";
 import { toggleFavorite, onFavoritesChange, heartButton } from "./favorites.js";
 
@@ -62,7 +62,8 @@ function renderProductPage() {
   const av = getAvailability(p);
   const orderable = isOrderable(p);
   const preorder = isPreorder(p);
-  const win = preorder ? seasonWindow(p.saison) : null;
+  const win = preorder ? seasonWindow(p.saison, earliestPickupISO(p)) : null;
+  const prep = prepDays(p);
   const parfums = productParfums(p);
   if (state.parfum && !findParfum(p, state.parfum)?.dispo) state.parfum = ""; // parfum retiré ou épuisé entre-temps
   else if (state.parfum) state.parfum = findParfum(p, state.parfum).nom;
@@ -194,6 +195,15 @@ function renderProductPage() {
               <p class="text-xs text-[#7F7973] mt-1">Mons &mdash; Ceuninck &middot; date choisie dans votre panier</p>
             </div>
             <span class="text-xs uppercase tracking-[0.15em] text-[#7F7973] shrink-0">Gratuit</span>
+          </div>
+          <div class="p-4 flex items-start justify-between gap-4">
+            <div>
+              <p class="text-xs uppercase tracking-[0.18em] font-medium">Temps de préparation</p>
+              <p class="text-xs text-[#7F7973] mt-1">${prep > 1
+                ? `À commander au moins ${esc(formatPrepDays(prep))} à l'avance${orderable && !preorder ? ` &middot; retrait possible dès le ${esc(formatDateFR(earliestPickupISO(p), false))}` : ""}`
+                : "À commander au plus tard la veille du retrait"}</p>
+            </div>
+            <span class="text-xs uppercase tracking-[0.15em] text-[#7F7973] shrink-0">${esc(formatPrepDays(prep))}</span>
           </div>
         </div>
       </div>

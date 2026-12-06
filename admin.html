@@ -204,9 +204,9 @@
                 <div><label class="lbl" for="prod-poids">Poids</label><input type="text" id="prod-poids" placeholder="Ex : 560 g" class="inp" /></div>
               </div>
               <div>
-                <label class="lbl" for="prod-prep">Aux fourneaux (jours avant le retrait)</label>
-                <input type="number" id="prod-prep" min="0" max="60" step="1" placeholder="1 (la veille)" class="inp" aria-describedby="prod-prep-aide" />
-                <p id="prod-prep-aide" class="mt-1 text-[11px] text-[#7F7973]">Sert à l'agenda de l'atelier (fichier .ics des e-mails automatiques). Vide = 1 jour. Ex. : bûche glacée 3 ou 4.</p>
+                <label class="lbl" for="prod-prep">Temps de préparation (jours)</label>
+                <input type="number" id="prod-prep" min="1" max="60" step="1" placeholder="1" class="inp" aria-describedby="prod-prep-aide" />
+                <p id="prod-prep-aide" class="mt-1 text-[11px] text-[#7F7973]">Les clients ne peuvent pas commander pour un retrait plus proche (1 = au plus tard la veille, 4 = au moins 4 jours avant). Le rappel « Fourneaux » des e-mails de l'atelier part ce même nombre de jours avant le retrait. Vide = 1 jour. Ex. : bûche glacée 3 ou 4.</p>
               </div>
               <div>
                 <span class="lbl">Allergènes présents</span>

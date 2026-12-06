@@ -74,7 +74,7 @@ Aucune clé ni aucun mot de passe ne figure dans le code. Les secrets n'apparais
 | Clé | Défaut | Rôle |
 |---|---|---|
 | `courseLeadDays` | `3` | jours avant le retrait pour l'événement **Courses** |
-| `defaultPrepLeadDays` | `1` | délai **Fourneaux** des pâtisseries qui n'ont pas leur propre `prepLeadDays` (1 = la veille) |
+| `defaultPrepLeadDays` | `1` | délai **Fourneaux** des pâtisseries qui n'ont pas leur propre `prepLeadDays` (1 = la veille). Gardez `1` : c'est aussi le défaut de la boutique (`DEFAULT_PREP_DAYS` dans `js/catalog.js`) |
 | `siteUrl` | `https://maximemons.github.io/Johanne-Cie` | adresse du site pour les boutons « Suivre ma commande » et « Administration ». **À vérifier** : le README décrit un hébergement Firebase (`https://johanne-and-cie.web.app`) |
 | `digestHour` | `19` | heure d'envoi du récap (heure de Paris) |
 | `digestCatchUpHours` | `1` | rattrapage : si l'exécution de 19 h a sauté, le récap peut partir à 20 h. Mettez `0` pour exiger strictement 19 h |
@@ -86,11 +86,15 @@ Modifiez le fichier sur GitHub (icône crayon), puis *Commit changes*. La modifi
 
 ### `prepLeadDays` (par pâtisserie)
 
-Nombre de jours avant le retrait pour passer **aux fourneaux** (bûche glacée : 3 ou 4).
-- **Dans l'admin** : *Pâtisseries & Stocks* → *Modifier* → champ **« Aux fourneaux (jours avant le retrait) »**. Vide = valeur par défaut (1).
-- Ou dans la console Firebase : `patisseries/{id}` → champ `prepLeadDays` (nombre).
+**Temps de préparation** de la pâtisserie, en jours (bûche glacée : 3 ou 4). Un seul réglage pour tout :
+- **en boutique**, le client ne peut pas choisir un retrait avant *aujourd'hui + N jours* ;
+- **dans les e-mails de l'atelier**, l'événement **Fourneaux** tombe N jours avant le retrait, et les **Courses** au plus tard la veille des fourneaux (donc `max(courseLeadDays, N + 1)` jours avant le retrait).
 
-Le changement vaut pour les **prochaines** commandes. Un `.ics` déjà envoyé n'est pas recalculé.
+Réglage :
+- **Dans l'admin** : *Pâtisseries & Stocks* → *Modifier* → champ **« Temps de préparation (jours) »** (1 à 60). Vide = valeur par défaut (1).
+- Ou dans la console Firebase : `patisseries/{id}` → champ `prepLeadDays` (nombre entier).
+
+Le délai est aussi copié sur chaque article commandé (`articles[].prepLeadDays`) : si la pâtisserie est supprimée, les e-mails utilisent cette copie. Sinon, c'est la valeur actuelle de la pâtisserie qui compte. Le changement vaut pour les **prochaines** commandes. Un `.ics` déjà envoyé n'est pas recalculé.
 
 ---
 
@@ -127,7 +131,7 @@ Pour **chaque date de retrait** de la commande (les précommandes peuvent avoir 
 
 | Événement | Date | Contenu |
 |---|---|---|
-| **Courses** | retrait − `courseLeadDays` (au plus tôt **le jour de l'envoi**) | gâteaux commandés + **composition** (ingrédients) quand elle est renseignée dans la fiche |
+| **Courses** | retrait − `courseLeadDays`, et au plus tard la veille des fourneaux (au plus tôt **le jour de l'envoi**) | gâteaux commandés + **composition** (ingrédients) quand elle est renseignée dans la fiche |
 | **Fourneaux** | retrait − `prepLeadDays` du gâteau (au plus tôt le jour de l'envoi) | un événement **par délai distinct**, regroupés quand ils tombent le même jour |
 | **Retrait** | jour J. Avec l'heure si un champ `heureRetrait` (« HH:MM ») existe, sinon toute la journée | e-mail du client, gâteaux, total, note du client |
 

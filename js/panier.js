@@ -2,7 +2,8 @@ import { db } from "./config.js";
 import { $, showToast, saveCart, catalog, subscribeCatalog } from "./shop-common.js";
 import { loadCart, getCartTotal, setItemDate, applyFirstDateToAll, removeItem } from "./cart.js";
 import {
-  ADMIN_EMAIL, esc, formatPrice, formatDateFR, tomorrowISO, parseISODate,
+  ADMIN_EMAIL, esc, formatPrice, formatDateFR, parseISODate,
+  prepDays, earliestPickupISO, formatPrepDays,
   getAvailability, seasonLabel, productUrl, isOrderable, isPreorder, seasonWindow, formatParts, isPieces,
   productParfums, findParfum, articleLabel
 } from "./catalog.js";
@@ -63,18 +64,28 @@ function pushFlash(tone, lines) {
   renderFlash();
 }
 
-// ---------- Dates : chaque création n'est ouverte à la commande que sur sa saison ----------
+// ---------- Dates : chaque création n'est ouverte à la commande que sur sa saison,
+// et jamais avant la fin de son temps de préparation (aujourd'hui + N jours) ----------
+/** Première date possible pour un article (temps de préparation de la pâtisserie, 1 jour par défaut). */
+const itemEarliest = (item) => earliestPickupISO(liveOf(item));
+
 /** Fenêtre de dates possible pour un article : { min, max|null }. */
 function itemWindow(item) {
   const live = liveOf(item);
-  const w = seasonWindow(live?.saison);
-  const tomorrow = tomorrowISO();
-  return { min: w.start > tomorrow ? w.start : tomorrow, max: w.end };
+  const earliest = itemEarliest(item);
+  const w = seasonWindow(live?.saison, earliest);
+  return { min: w.start > earliest ? w.start : earliest, max: w.end };
 }
 
 function dateProblem(item) {
   if (!item.date) return null;
-  if (item.date < tomorrowISO()) return "Date trop proche : à partir de demain.";
+  const earliest = itemEarliest(item);
+  if (item.date < earliest) {
+    const n = prepDays(liveOf(item));
+    return n > 1
+      ? `Date trop proche : cette création demande ${formatPrepDays(n)} de préparation. Retrait possible à partir du ${formatDateFR(earliest, false)}.`
+      : "Date trop proche : à partir de demain.";
+  }
   const live = liveOf(item);
   if (catalog.products.length && !live) return "Cette création n'est plus proposée.";
   if (live && !isOrderable(live)) return "Cette création n'est plus disponible.";
@@ -88,7 +99,9 @@ function dateProblem(item) {
   return null;
 }
 
-// Une date reprise du premier article n'a pas de sens pour une création dont la saison ne la couvre pas
+// Une date reprise du premier article n'a pas de sens pour une création dont la saison ne la couvre pas.
+// (Une date reprise trop proche pour le temps de préparation est gardée : le message
+// « Date trop proche… » indique alors au client la première date possible.)
 function dropInheritedDatesOutOfSeason() {
   state.cart.forEach((item, idx) => {
     if (idx === 0 || item.dateManual || !item.date) return;
@@ -265,7 +278,8 @@ function renderCartDates() {
               aria-label="Date souhaitée pour ${esc(articleLabel(item))}"
               class="px-3.5 py-2.5 text-sm border ${border} bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]" />
           </div>
-          ${seasonal ? `<p class="text-[11px] text-[#7F7973]">${isPreorder(live) ? "Précommande : r" : "R"}etrait possible du ${esc(formatDateFR(w.min, false))} au ${esc(formatDateFR(w.max))}.</p>` : ""}
+          ${seasonal ? `<p class="text-[11px] text-[#7F7973]">${isPreorder(live) ? "Précommande : r" : "R"}etrait possible du ${esc(formatDateFR(w.min, false))} au ${esc(formatDateFR(w.max))}.</p>`
+            : live && prepDays(live) > 1 ? `<p class="text-[11px] text-[#7F7973]">${esc(formatPrepDays(prepDays(live)))} de préparation : retrait possible à partir du ${esc(formatDateFR(w.min, false))}.</p>` : ""}
           ${problem ? `<p class="text-xs text-red-700">${esc(problem)}</p>` : ""}
           ${missing ? `<p class="text-xs text-red-700">Choisissez une date.</p>` : ""}
         </div>`;
@@ -364,6 +378,7 @@ $("submit-order-btn").addEventListener("click", async () => {
 
   const articles = state.cart.map((i) => ({
     id: i.id, nom: i.nom, prix: i.prix, quantity: i.quantity, dateRetrait: i.date,
+    prepLeadDays: prepDays(liveOf(i)), // temps de préparation au moment de la commande (repli des e-mails)
     ...(i.parfum ? { parfum: i.parfum } : {}),
     ...(isPreorder(liveOf(i) || {}) ? { precommande: true } : {})
   }));

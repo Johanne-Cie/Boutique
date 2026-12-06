@@ -4,7 +4,7 @@ import { loadCart, addItem } from "./cart.js";
 import { saveCart } from "./shop-common.js";
 import {
   canClientCancel, isOrderable, isPreorder, seasonWindow, formatDateFR, normalizeStatut,
-  productParfums, findParfum, articleLabel
+  productParfums, findParfum, articleLabel, earliestPickupISO
 } from "./catalog.js";
 import {
   collection, query, where, onSnapshot, doc, updateDoc, serverTimestamp
@@ -85,7 +85,7 @@ export function reorderToCart(order, products) {
     addItem(cart, live, Number(a.quantity) || 1, parfum);
     added.push(articleLabel({ nom: live.nom, parfum }));
     if (isPreorder(live)) {
-      const w = seasonWindow(live.saison);
+      const w = seasonWindow(live.saison, earliestPickupISO(live));
       preorders.push({ nom: live.nom, debut: w.start, fin: w.end });
     }
   }

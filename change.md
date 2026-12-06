@@ -1,3 +1,23 @@
+# Changements : temps de préparation par pâtisserie
+
+Chaque pâtisserie a un **temps de préparation en jours** (défaut 1). Les clients ne peuvent pas commander pour un retrait plus proche, et les rappels de cuisine des e-mails suivent le même délai. Donnée : le champ existant `patisseries/{id}.prepLeadDays` (jusqu'ici utilisé seulement par les e-mails) : **rien à migrer**, les pâtisseries sans valeur prennent 1 jour.
+
+| Fichier | Changement |
+|---|---|
+| `admin.html` | champ renommé **« Temps de préparation (jours) »**, de 1 à 60, aide mise à jour |
+| `js/admin.js` | validation 1 à 60 ; mention « Préparation : N jours (par défaut) » sur chaque fiche de la liste |
+| `js/catalog.js` | `prepDays()`, `earliestPickupISO()`, `addDaysISO()`, `formatPrepDays()`, `DEFAULT_PREP_DAYS` ; « Précommande dès… » tient compte du délai |
+| `js/panier.js` | date minimale de chaque article = aujourd'hui + temps de préparation (calendrier, fenêtre de saison, message « Date trop proche… retrait possible à partir du… », blocage de la validation) ; délai copié sur l'article commandé (`articles[].prepLeadDays`) |
+| `js/produit.js` | bloc « Temps de préparation » sous « Retrait à l'atelier » |
+| `js/client-orders.js` | « Recommander » : fenêtre de précommande calculée avec le délai |
+| `scripts/lib/schedule.js` | temps de préparation : pâtisserie, sinon copie sur l'article, sinon défaut ; **Courses au plus tard la veille des Fourneaux** (avant, une bûche à 4 jours avait ses courses à J-3, après le début de la préparation) |
+| `scripts/tests/schedule.test.js` | test multi-dates ajusté, 2 nouveaux tests (50 au total, tous verts) |
+| `README.md`, `docs/EMAILS.md` | documentation |
+
+Limite : les règles Firestore ne peuvent pas parcourir les articles d'une commande pour vérifier chaque délai ; le contrôle est fait par la boutique (comme la saisonnalité). L'atelier garde la main pour refuser une commande.
+
+---
+
 # Changements : e-mails automatiques (GitHub Actions + Firestore + Gmail)
 
 Mise en place et réglages : **[docs/EMAILS.md](docs/EMAILS.md)**.

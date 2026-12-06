@@ -76,7 +76,25 @@ test("plusieurs dates de retrait (précommande) : un jeu d'événements par date
   });
   const evs = computeOrderEvents(o, products, cfg, TODAY);
   assert.deepEqual(byKind(evs, "retrait").map((e) => e.uid), ["AbCdEf123456-retrait", "AbCdEf123456-2-retrait"]);
-  assert.deepEqual(byKind(evs, "courses").map((e) => e.date), ["2026-12-11", "2026-12-21"]);
+  // bûche (4 jours de préparation) : courses la veille des fourneaux, donc J-5
+  assert.deepEqual(byKind(evs, "courses").map((e) => e.date), ["2026-12-11", "2026-12-19"]);
+});
+
+test("temps de préparation long : courses toujours avant les fourneaux", () => {
+  const o = order({ articles: [{ id: "buche", nom: "Bûche glacée", prix: 35, quantity: 1, dateRetrait: "2026-12-24" }], dateRetrait: "2026-12-24" });
+  const evs = computeOrderEvents(o, products, cfg, TODAY);
+  assert.equal(byKind(evs, "courses")[0].date, "2026-12-19");
+  assert.equal(byKind(evs, "fourneaux")[0].date, "2026-12-20");
+  assert.ok(byKind(evs, "courses")[0].date < byKind(evs, "fourneaux")[0].date);
+});
+
+test("pâtisserie supprimée : temps de préparation repris de l'article de la commande", () => {
+  const o = order({ articles: [{ id: "disparue", nom: "Entremets", prix: 30, quantity: 1, dateRetrait: "2026-12-24", prepLeadDays: 3 }], dateRetrait: "2026-12-24" });
+  const f = byKind(computeOrderEvents(o, products, cfg, TODAY), "fourneaux");
+  assert.equal(f[0].date, "2026-12-21");
+  // la valeur actuelle de la pâtisserie prime sur celle enregistrée à la commande
+  const o2 = order({ articles: [{ id: "buche", nom: "Bûche glacée", prix: 35, quantity: 1, dateRetrait: "2026-12-24", prepLeadDays: 2 }], dateRetrait: "2026-12-24" });
+  assert.equal(byKind(computeOrderEvents(o2, products, cfg, TODAY), "fourneaux")[0].date, "2026-12-20");
 });
 
 test("UID stables quand la date de retrait change", () => {

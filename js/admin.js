@@ -6,7 +6,8 @@ import {
   normalizeOrderStatut, isOrderOpen, normalizeShopSettings, cleanTag, tagKey, productTags, allTags,
   productParfums, cleanParfumName, parfumKey, articleLabel, formatDisplayPrice, PARFUM_MAX_LENGTH,
   isSpecialCategory, isSpecialLive, SPECIAL_ANIMATIONS, DEFAULT_SPECIAL_PERIOD, normalizeSpecialPeriod,
-  specialPeriodLabel, nextSpecialStart, productSpecialIds, monthDay, cleanMonthDay, formatMonthDay
+  specialPeriodLabel, nextSpecialStart, productSpecialIds, monthDay, cleanMonthDay, formatMonthDay,
+  prepDays, formatPrepDays
 } from "./catalog.js";
 import {
   currentCost, sortHistory, upsertEntry, removeEntry, marginOf, lastChange, pctChange,
@@ -978,7 +979,8 @@ productForm.addEventListener("submit", (e) => {
     composition: $("prod-composition").value.trim(),
     parts: $("prod-parts").value.trim(),
     poids: $("prod-poids").value.trim(),
-    // Délai « aux fourneaux » pour l'agenda de l'atelier (scripts/send-mails.js) ; vide = défaut (1 jour)
+    // Temps de préparation (jours) : date de retrait minimale en boutique (js/panier.js) et rappel
+    // « Fourneaux » des e-mails de l'atelier (scripts/lib/schedule.js) ; vide = défaut (1 jour)
     prepLeadDays: $("prod-prep").value.trim() === "" ? null : Number($("prod-prep").value),
     allergenes: checkedAllergenes(),
     tags: (addFormTags(tagInput.value), tagInput.value = "", [...formTags]),
@@ -989,9 +991,9 @@ productForm.addEventListener("submit", (e) => {
   const revientRaw = $("prod-revient").value.trim();
   const revient = revientRaw === "" ? null : Number(revientRaw);
   if (revient !== null && !(revient >= 0)) return toast("Prix de revient invalide");
-  if (data.prepLeadDays !== null && !(Number.isInteger(data.prepLeadDays) && data.prepLeadDays >= 0 && data.prepLeadDays <= 60)) {
+  if (data.prepLeadDays !== null && !(Number.isInteger(data.prepLeadDays) && data.prepLeadDays >= 1 && data.prepLeadDays <= 60)) {
     $("prod-prep").focus();
-    return toast("Délai aux fourneaux invalide (nombre entier de jours, de 0 à 60)");
+    return toast("Temps de préparation invalide (nombre entier de jours, de 1 à 60)");
   }
   const recetteRaw = $("prod-recette").value.trim();
   const recette = cleanRecipeUrl(recetteRaw);
@@ -1088,6 +1090,7 @@ function renderProducts() {
               return c == null ? "" : `<p class="text-[11px] text-[#7F7973]">Revient ${formatPrice(c)}${m ? ` &bull; marge ${formatPct(m.pct)}` : ""}</p>`;
             })()}
             ${season ? `<p class="text-[11px] text-[#7F7973]">Saison : ${esc(season.toLowerCase())}</p>` : ""}
+            <p class="text-[11px] text-[#7F7973]">Préparation : ${esc(formatPrepDays(prepDays(p)))}${p.prepLeadDays == null ? " (par défaut)" : ""}</p>
             ${(() => {
               const sp = productSpecialIds(p).map((cid) => state.categories.find((c) => c.id === cid && isSpecialCategory(c))).filter(Boolean);
               return sp.length ? `<p class="flex flex-wrap gap-1 pt-0.5">${sp.map((c) => `<span class="px-1.5 py-px border border-[#D9C29A] bg-[#FFFBF2] text-[10px] text-[#6B5225]" title="${esc(specialPeriodLabel(c.periode))}">&#10022; ${esc(catName(c))}</span>`).join("")}</p>` : "";

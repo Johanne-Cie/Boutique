@@ -8,9 +8,15 @@ export function leadDays(value, fallback) {
   return Number.isInteger(n) && n >= 0 && n <= 60 ? n : fallback;
 }
 
-/** Délai « fourneaux » d'un article : champ prepLeadDays de la pâtisserie (Firestore), sinon défaut. */
-export const prepLeadFor = (article, productsById, cfg) =>
-  leadDays(productsById?.[article.id]?.prepLeadDays, leadDays(cfg.defaultPrepLeadDays, 1));
+/**
+ * Temps de préparation d'un article (= délai « fourneaux ») : champ prepLeadDays de la pâtisserie
+ * (Firestore, valeur actuelle), sinon celui enregistré sur l'article à la commande (pâtisserie supprimée
+ * entre-temps), sinon défaut. C'est le même délai que la boutique impose au client (js/catalog.js).
+ */
+export const prepLeadFor = (article, productsById, cfg) => {
+  const fallback = leadDays(cfg.defaultPrepLeadDays, 1);
+  return leadDays(productsById?.[article.id]?.prepLeadDays, leadDays(article?.prepLeadDays, fallback));
+};
 
 /**
  * Date d'une tâche préparatoire : retrait − délai, jamais dans le passé (au plus tôt aujourd'hui),
@@ -53,8 +59,10 @@ export function computeOrderEvents(order, productsById, cfg, todayISO) {
     const recap = arts.map(qtyLabel);
     const when = formatShortFR(pickup);
 
-    // ----- COURSES -----
-    const c = taskDate(pickup, courseLead, todayISO);
+    // ----- COURSES : au plus tard la veille du premier passage aux fourneaux -----
+    // (bûche à 4 jours de préparation et courseLeadDays = 3 : courses à J-5, pas après la mise en route)
+    const maxPrep = Math.max(...arts.map((a) => prepLeadFor(a, productsById, cfg)));
+    const c = taskDate(pickup, Math.max(courseLead, maxPrep + 1), todayISO);
     const ingredients = arts
       .map((a) => ({ a, compo: String(productsById?.[a.id]?.composition || "").trim() }))
       .filter((x) => x.compo);
@@ -65,7 +73,7 @@ export function computeOrderEvents(order, productsById, cfg, todayISO) {
       title: `Courses – commande #${num} (retrait le ${when})`,
       lines: [
         `Courses pour la commande #${num}, retrait le ${formatLongFR(pickup)}.`,
-        c.clamped ? `(Délai de ${courseLead} j déjà dépassé : à faire dès que possible.)` : "",
+        c.clamped ? `(Délai de ${Math.max(courseLead, maxPrep + 1)} j déjà dépassé : à faire dès que possible.)` : "",
         "",
         "Gâteaux commandés :", ...recap.map((r) => `• ${r}`),
         ...(ingredients.length

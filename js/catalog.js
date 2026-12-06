@@ -62,6 +62,34 @@ export function tomorrowISO() {
   return toISODate(d);
 }
 
+/** Date AAAA-MM-JJ décalée de `n` jours (heure locale). */
+export function addDaysISO(iso, n) {
+  const d = parseISODate(iso);
+  d.setDate(d.getDate() + n);
+  return toISODate(d);
+}
+
+// ---------- Temps de préparation (jours) ----------
+// Champ `patisseries/{id}.prepLeadDays` : nombre de jours dont l'atelier a besoin. Le client ne peut pas
+// commander pour un retrait plus proche, et les e-mails de l'atelier (rappel « Fourneaux ») partent
+// ce même nombre de jours avant le retrait (scripts/lib/schedule.js). Vide = 1 jour (retrait dès demain).
+export const DEFAULT_PREP_DAYS = 1;
+export const MAX_PREP_DAYS = 60;
+
+/** Temps de préparation d'une pâtisserie, en jours (1 au minimum : jamais de retrait le jour même). */
+export function prepDays(product) {
+  const n = Number(product?.prepLeadDays);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_PREP_DAYS ? n : DEFAULT_PREP_DAYS;
+}
+
+/** Première date de retrait possible en commandant aujourd'hui : aujourd'hui + temps de préparation. */
+export function earliestPickupISO(product, fromISO = todayISO()) {
+  return addDaysISO(fromISO, prepDays(product));
+}
+
+/** « 1 jour », « 3 jours ». */
+export const formatPrepDays = (n) => `${n} jour${n > 1 ? "s" : ""}`;
+
 export function formatDateFR(iso, withYear = true) {
   if (!iso) return "Date non précisée";
   return parseISODate(iso).toLocaleDateString("fr-FR", {
@@ -275,7 +303,7 @@ export function seasonWindow(saison, fromISO = tomorrowISO()) {
 
 /** « Précommande dès août » : libellé court pour une création hors de sa saison. */
 export function preorderLabel(product) {
-  const w = seasonWindow(product.saison);
+  const w = seasonWindow(product.saison, earliestPickupISO(product));
   const d = parseISODate(w.start);
   return `Précommande dès ${MOIS[d.getMonth()]}`;
 }
