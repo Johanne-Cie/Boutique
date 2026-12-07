@@ -326,6 +326,7 @@ function applyUser(user) {
     $("user-display-email").textContent = user.email || user.displayName || "Client";
     gate.clear();
   }
+  renderEmailNotice(user);
   unsubOrders?.();
   unsubOrders = null;
   state.orders = [];
@@ -346,7 +347,15 @@ function applyUser(user) {
   renderCartAccess();
 }
 
-watchUser(applyUser, { page: "panier.html", onLinkError: gate.showError });
+// Avertissement « e-mails de suivi, pensez aux spams » : seulement si le compte a une adresse e-mail
+// (sans adresse, scripts/send-mails.js n'envoie rien au client).
+function renderEmailNotice(user) {
+  const email = (user && user.email) || "";
+  document.querySelectorAll(".order-email-address").forEach((el) => { el.textContent = email; });
+  $("order-email-notice").classList.toggle("hidden", !email);
+}
+
+watchUser(applyUser,{ page: "panier.html", onLinkError: gate.showError });
 $("signout-btn").addEventListener("click", logout);
 // Sans les réglages ou sans les commandes, le solde serait faux : pas de remise, mais un message.
 function refreshLoyaltyError() {
@@ -416,6 +425,7 @@ $("submit-order-btn").addEventListener("click", async () => {
     loyaltyBox.classList.add("hidden");
     $("cart-discount-row").classList.add("hidden");
     $("order-id-display").textContent = ref.id.slice(0, 8).toUpperCase();
+    $("order-email-confirm").classList.toggle("hidden", !order.userEmail);
     orderConfirmation.classList.remove("hidden");
     // Proposer les alertes d'avancement (seulement si le client n'a encore rien choisi)
     if (notifPermission() === "default") {
