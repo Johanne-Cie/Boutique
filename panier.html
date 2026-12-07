@@ -131,6 +131,12 @@
                 <textarea id="order-notes" rows="2" placeholder="Inscription, allergie..." class="w-full px-3.5 py-2 text-sm border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></textarea>
               </div>
 
+              <!-- Avertissement e-mails de suivi (adresse remplie par js/panier.js) -->
+              <div id="order-email-notice" class="hidden border border-[#2C2A29]/15 bg-[#FDFBF7] p-3 text-xs leading-relaxed text-[#7F7973] space-y-1">
+                <p>Vous recevrez des <span class="font-medium text-[#2C2A29]">e-mails de suivi</span> à l'adresse <span class="order-email-address font-medium text-[#2C2A29] break-all"></span> : confirmation de la commande, puis un message à chaque étape (acceptation, préparation, retrait).</p>
+                <p>Ces e-mails risquent d'arriver dans vos <span class="font-medium text-[#2C2A29]">courriers indésirables (spams)</span> : pensez à y jeter un œil et à les marquer comme « non spam ».</p>
+              </div>
+
               <button id="submit-order-btn" type="button" class="w-full py-3.5 px-4 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.22em] hover:bg-[#43403E] transition-colors">
                 Valider la commande
               </button>
@@ -140,6 +146,10 @@
           <div id="order-confirmation" class="hidden border border-[#2C2A29] bg-[#FDFBF7] p-5 space-y-2 text-center">
             <p class="font-serif text-xl text-[#2C2A29]">Commande enregistrée</p>
             <p class="text-xs text-[#7F7973]">Merci. Votre commande #<span id="order-id-display" class="font-medium text-[#2C2A29]"></span> a bien été transmise à la maison. Elle sera confirmée par l'atelier.</p>
+            <div id="order-email-confirm" class="hidden text-xs text-[#7F7973] border-t border-[#2C2A29]/15 pt-3 mt-1 space-y-1">
+              <p>Un e-mail de confirmation va être envoyé à <span class="order-email-address font-medium text-[#2C2A29] break-all"></span> (en général dans l'heure), puis un e-mail à chaque étape de votre commande.</p>
+              <p><span class="font-medium text-[#2C2A29]">Vous ne le voyez pas ?</span> Regardez dans vos spams et marquez-le comme « non spam » pour bien recevoir les suivants.</p>
+            </div>
             <div id="notif-client-confirm" class="hidden pt-3 space-y-2 flex flex-col items-center"></div>
             <a href="compte.html" class="inline-block pt-2 text-[11px] uppercase tracking-[0.18em] underline underline-offset-4">Suivre mes commandes</a>
           </div>
