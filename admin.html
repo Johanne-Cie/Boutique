@@ -154,15 +154,28 @@
                 <p class="col-span-2 text-xs text-[#7F7973]">Hors de cette période, la création reste visible en « Précommande » : les clients peuvent la commander à l'avance, mais seulement pour une date située dans la saison. Les périodes à cheval sur deux années fonctionnent (ex. novembre → février).</p>
               </div>
             </div>
-            <div class="sm:col-span-2">
-              <label class="lbl" for="prod-image">Image principale (URL, optionnel)</label>
-              <input type="url" id="prod-image" placeholder="https://..." class="inp" />
-            </div>
-            <div class="sm:col-span-2">
-              <label class="lbl" for="prod-images">Images supplémentaires (une URL par ligne)</label>
-              <textarea id="prod-images" rows="2" placeholder="https://...&#10;https://..." class="inp"></textarea>
-              <p class="text-xs text-[#7F7973] mt-1">Elles forment la galerie de la fiche produit, avec l'image principale en premier.</p>
-            </div>
+            <fieldset id="prod-img-zone" class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-3 bg-[#FDFBF7] transition-colors">
+              <legend class="px-2 text-[11px] uppercase tracking-[0.18em]">Photos (optionnel)</legend>
+              <div id="prod-gallery" class="grid grid-cols-3 sm:grid-cols-5 gap-2"></div>
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="cursor-pointer px-3 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.12em] hover:bg-[#43403E] transition-colors focus-within:ring-2 focus-within:ring-[#2C2A29]/40">
+                  <input type="file" id="prod-img-files" accept="image/*" multiple class="sr-only" />
+                  &#128444;&#65039; Ajouter des photos
+                </label>
+                <label id="prod-img-camera-btn" class="hidden cursor-pointer px-3 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors focus-within:ring-2 focus-within:ring-[#2C2A29]/40">
+                  <input type="file" id="prod-img-camera" accept="image/*" capture="environment" class="sr-only" />
+                  &#128247; Prendre une photo
+                </label>
+              </div>
+              <div>
+                <label class="lbl" for="prod-img-url">Ou coller un ou plusieurs liens</label>
+                <div class="flex gap-2">
+                  <textarea id="prod-img-url" rows="1" placeholder="https://…  (plusieurs : un par ligne)" class="inp flex-1 resize-y"></textarea>
+                  <button type="button" id="prod-img-url-add" class="shrink-0 px-3 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Ajouter</button>
+                </div>
+              </div>
+              <p class="text-xs text-[#7F7973]">La 1<sup>re</sup> photo est l'image principale (carte et panier) ; les suivantes complètent la galerie de la fiche produit. Flèches pour l'ordre, &#9733; pour choisir la principale. Sur téléphone, « Ajouter des photos » ouvre la galerie ou l'appareil photo. Glisser-déposer et coller (Ctrl+V) fonctionnent aussi. Les photos sont réduites automatiquement (1600 px) avant l'envoi.</p>
+            </fieldset>
             <div class="sm:col-span-2">
               <label class="lbl" for="prod-desc">Description courte</label>
               <textarea id="prod-desc" rows="2" placeholder="Affichée sur la carte et en haut de la fiche..." class="inp"></textarea>

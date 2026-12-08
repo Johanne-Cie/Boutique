@@ -1,3 +1,25 @@
+# Changements : photos dans l'admin (liens et / ou fichiers, photo du téléphone)
+
+Dans le formulaire d'une pâtisserie, l'encadré **Photos** remplace les deux champs « Image principale (URL) » et « Images supplémentaires ». On peut ajouter des photos **par lien(s)**, **par fichier / photo du téléphone**, ou les deux, dans la même galerie. Même chose pour l'image d'un **parfum** (lien ou bouton « 📷 Photo »).
+
+**Données inchangées** : `imageUrl` (1re photo), `images` (les suivantes), `parfums[].image`. Les fichiers envoyés deviennent des adresses https Firebase Storage, enregistrées comme un lien collé. Rien à migrer ; la boutique (`index.html`, `produit.html`, `panier.html`…) n'est pas modifiée.
+
+| Fichier | Changement |
+|---|---|
+| `admin.html` | encadré « Photos » : vignettes, « Ajouter des photos » (multiple, galerie / appareil photo sur téléphone), « Prendre une photo » (téléphone / tablette uniquement), champ « coller un ou plusieurs liens » + « Ajouter » |
+| `js/admin.js` | galerie du formulaire : ajout par liens (plusieurs à la fois, doublons et liens invalides écartés), par fichiers, glisser-déposer, Ctrl+V ; progression de l'envoi sur chaque vignette ; ★ principale, flèches, × ; 12 photos max ; enregistrement bloqué tant qu'un envoi est en cours ; un lien collé mais pas encore ajouté est ajouté à l'enregistrement. Parfums : bouton « 📷 Photo » qui remplit le champ image (la ligne est retrouvée même si l'ordre change pendant l'envoi) |
+| `js/image-upload.js` (nouveau) | réduction et compression dans le navigateur (1600 px, WebP sinon JPEG, qualité 0,85, orientation EXIF, fond clair pour les PNG transparents ; GIF et petites photos envoyés tels quels), envoi dans Storage `produits/AAAA-MM/<id>.webp` avec cache 1 an, messages d'erreur clairs (Storage non activé, règles non déployées, format HEIC non lu, connexion…). SDK Storage chargé au premier envoi seulement |
+| `js/config.js` | `app` exporté (utilisé par `js/image-upload.js`) |
+| `storage.rules` (nouveau) | `produits/**` : lecture publique ; création / modification / suppression réservées à l'admin (même définition que `firestore.rules`), images JPEG / PNG / WebP / GIF / AVIF de moins de 8 Mo ; tout le reste fermé |
+| `firebase.json` | section `storage` ; `storage.rules` exclu de l'hébergement |
+| `README.md` | section « Photos » et prérequis Storage (plan Blaze, déploiement des règles) |
+
+Testé dans Chromium (ordinateur et iPhone émulé) avec Firebase simulé : liens multiples, fichiers JPEG 4000×3000 et PNG transparent → WebP, ordre / principale / retrait, enregistrement (`imageUrl` / `images`), modification d'une pâtisserie existante, photo de parfum, blocage pendant l'envoi, échec d'envoi.
+
+**À faire une fois** : activer Storage dans la console Firebase (plan Blaze requis) puis `firebase deploy --only storage`. En attendant, l'ajout par lien fonctionne comme avant.
+
+---
+
 # Changements : temps de préparation par pâtisserie
 
 Chaque pâtisserie a un **temps de préparation en jours** (défaut 1). Les clients ne peuvent pas commander pour un retrait plus proche, et les rappels de cuisine des e-mails suivent le même délai. Donnée : le champ existant `patisseries/{id}.prepLeadDays` (jusqu'ici utilisé seulement par les e-mails) : **rien à migrer**, les pâtisseries sans valeur prennent 1 jour.

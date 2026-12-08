@@ -7,8 +7,9 @@ import {
   productParfums, cleanParfumName, parfumKey, articleLabel, formatDisplayPrice, PARFUM_MAX_LENGTH,
   isSpecialCategory, isSpecialLive, SPECIAL_ANIMATIONS, DEFAULT_SPECIAL_PERIOD, normalizeSpecialPeriod,
   specialPeriodLabel, nextSpecialStart, productSpecialIds, monthDay, cleanMonthDay, formatMonthDay,
-  prepDays, formatPrepDays
+  prepDays, formatPrepDays, productImages
 } from "./catalog.js";
+import { uploadImage, uploadErrorMessage, looksLikeImage } from "./image-upload.js";
 import {
   currentCost, sortHistory, upsertEntry, removeEntry, marginOf, lastChange, pctChange,
   formatPct, formatNum, formatDateShort, globalIndexSeries, lineChartSVG,
@@ -722,6 +723,9 @@ $("prod-tag-existing").addEventListener("click", (e) => {
 // Lignes éditées : { nom, prix, image, dispo, description, composition }
 // (prix "" = prix de la pâtisserie ; description / composition vides = celles de la fiche générale)
 let formParfums = [];
+const pfUploads = new Map(); // clé de ligne → progression de l'envoi de sa photo
+let photoKey = 0;            // clés stables des lignes de parfum et des photos en cours d'envoi
+let pendingUploads = 0;      // photos (galerie + parfums) en cours d'envoi : bloque l'enregistrement
 
 /** Relit les champs (la saisie n'est pas redessinée à chaque frappe). */
 function readFormParfums() {
@@ -729,6 +733,7 @@ function readFormParfums() {
     const i = Number(row.dataset.parfumRow);
     if (!formParfums[i]) return;
     formParfums[i] = {
+      _k: formParfums[i]._k, // clé stable de la ligne (envoi de photo en cours)
       nom: row.querySelector("[data-pf='nom']").value,
       prix: row.querySelector("[data-pf='prix']").value.trim(),
       image: row.querySelector("[data-pf='image']").value.trim(),
@@ -750,7 +755,7 @@ function renderFormParfums() {
   const box = $("prod-parfums");
   box.innerHTML = formParfums.length
     ? formParfums.map((x, i) => `
-      <div data-parfum-row="${i}" class="border border-[#2C2A29]/15 bg-white p-3 flex gap-3">
+      <div data-parfum-row="${i}" data-pf-key="${x._k}" class="border border-[#2C2A29]/15 bg-white p-3 flex gap-3">
         <div class="w-16 h-16 shrink-0 bg-[#F4F0E8] border border-[#2C2A29]/10 overflow-hidden">
           <img data-pf-preview src="${esc(/^https?:\/\//i.test(x.image) ? x.image : "assets/logo.svg")}" alt="" class="w-full h-full ${/^https?:\/\//i.test(x.image) ? "object-cover" : "object-contain p-1 opacity-60"}" />
         </div>
@@ -758,7 +763,14 @@ function renderFormParfums() {
           <div class="sm:col-span-3"><label class="lbl" for="pf-nom-${i}">Parfum</label><input id="pf-nom-${i}" data-pf="nom" type="text" maxlength="${PARFUM_MAX_LENGTH}" value="${esc(x.nom)}" placeholder="Ex : Praliné" class="inp" /></div>
           <div class="sm:col-span-2"><label class="lbl" for="pf-prix-${i}">Prix (&euro;)</label><input id="pf-prix-${i}" data-pf="prix" type="number" step="0.01" min="0" value="${esc(x.prix)}" placeholder="${esc($("prod-prix").value || "Prix de base")}" class="inp" /></div>
           <label class="sm:col-span-1 flex items-center gap-2 text-xs sm:pt-6"><input data-pf="dispo" type="checkbox" ${x.dispo ? "checked" : ""} class="accent-[#2C2A29]" /> Disponible</label>
-          <div class="sm:col-span-6"><label class="lbl" for="pf-image-${i}">Image du parfum (URL, optionnel)</label><input id="pf-image-${i}" data-pf="image" type="url" value="${esc(x.image)}" placeholder="https://..." class="inp" /></div>
+          <div class="sm:col-span-6"><label class="lbl" for="pf-image-${i}">Image du parfum (lien ou photo, optionnel)</label>
+            <div class="flex flex-wrap gap-2">
+              <input id="pf-image-${i}" data-pf="image" type="url" value="${esc(x.image)}" placeholder="https://..." class="inp w-full min-w-0 sm:w-auto sm:flex-1" />
+              <label data-pf-upload class="shrink-0 cursor-pointer px-3 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors focus-within:ring-2 focus-within:ring-[#2C2A29]/40 ${pfUploads.has(x._k) ? "opacity-60 pointer-events-none" : ""}">
+                <input type="file" accept="image/*" data-pf-file class="sr-only" aria-label="Photo du parfum ${esc(x.nom)}" ${pfUploads.has(x._k) ? "disabled" : ""} />
+                <span data-pf-upload-label>${pfUploads.has(x._k) ? `Envoi… ${Math.round(pfUploads.get(x._k) * 100)} %` : "&#128247; Photo"}</span>
+              </label>
+            </div></div>
           <div class="sm:col-span-6"><label class="lbl" for="pf-desc-${i}">Description courte du parfum (optionnel)</label><textarea id="pf-desc-${i}" data-pf="description" rows="2" placeholder="Vide = description de la pâtisserie" class="inp">${esc(x.description)}</textarea></div>
           <div class="sm:col-span-6"><label class="lbl" for="pf-compo-${i}">Composition du parfum (optionnel)</label><textarea id="pf-compo-${i}" data-pf="composition" rows="2" placeholder="Vide = composition de la pâtisserie" class="inp">${esc(x.composition)}</textarea></div>
         </div>
@@ -786,7 +798,7 @@ function renderParfumSuggestions() {
 
 function addFormParfum(nom = "") {
   readFormParfums();
-  formParfums.push({ nom, prix: "", image: "", dispo: true, description: "", composition: "" });
+  formParfums.push({ _k: ++photoKey, nom, prix: "", image: "", dispo: true, description: "", composition: "" });
   renderFormParfums();
   const inputs = document.querySelectorAll("#prod-parfums [data-pf='" + (nom ? "prix" : "nom") + "']");
   inputs[inputs.length - 1]?.focus();
@@ -814,13 +826,53 @@ $("prod-parfums").addEventListener("click", (e) => {
   renderFormParfums();
 });
 // Aperçu de l'image dès que l'URL est saisie
-$("prod-parfums").addEventListener("input", (e) => {
-  const inp = e.target.closest("[data-pf='image']");
-  if (!inp) return;
+function updateParfumPreview(inp) {
   const img = inp.closest("[data-parfum-row]").querySelector("img[data-pf-preview]");
   const ok = /^https?:\/\//i.test(inp.value.trim());
   img.src = ok ? inp.value.trim() : "assets/logo.svg";
   img.className = `w-full h-full ${ok ? "object-cover" : "object-contain p-1 opacity-60"}`;
+}
+$("prod-parfums").addEventListener("input", (e) => {
+  const inp = e.target.closest("[data-pf='image']");
+  if (inp) updateParfumPreview(inp);
+});
+// Photo d'un parfum envoyée depuis l'ordinateur ou le téléphone : remplit le champ lien
+$("prod-parfums").addEventListener("change", async (e) => {
+  const fileInp = e.target.closest("input[data-pf-file]");
+  if (!fileInp) return;
+  const file = fileInp.files?.[0];
+  fileInp.value = "";
+  if (!file) return;
+  const key = Number(fileInp.closest("[data-parfum-row]").dataset.pfKey);
+  // La ligne peut être redessinée (ordre, ajout…) pendant l'envoi : on la retrouve par sa clé
+  const rowOf = () => document.querySelector(`#prod-parfums [data-pf-key="${key}"]`);
+  const setLabel = (txt) => { const l = rowOf()?.querySelector("[data-pf-upload-label]"); if (l) l.textContent = txt; };
+  const setBusy = (busy) => {
+    const lab = rowOf()?.querySelector("label[data-pf-upload]");
+    lab?.classList.toggle("opacity-60", busy);
+    lab?.classList.toggle("pointer-events-none", busy);
+    const inp = lab?.querySelector("input[data-pf-file]");
+    if (inp) inp.disabled = busy;
+  };
+  pfUploads.set(key, 0);
+  pendingUploads++;
+  setBusy(true);
+  setLabel("Envoi… 0 %");
+  try {
+    const url = await uploadImage(file, {
+      onProgress: (r) => { pfUploads.set(key, r); setLabel(`Envoi… ${Math.round(r * 100)} %`); }
+    });
+    const inp = rowOf()?.querySelector("[data-pf='image']");
+    if (inp) { inp.value = url; updateParfumPreview(inp); toast("Photo du parfum ajoutée"); }
+  } catch (err) {
+    console.error("Envoi de photo (parfum) :", err);
+    toast(uploadErrorMessage(err));
+  } finally {
+    pfUploads.delete(key);
+    pendingUploads--;
+    setBusy(false);
+    setLabel("\u{1F4F7} Photo");
+  }
 });
 // Le prix de base sert d'indication dans les prix de parfum laissés vides
 $("prod-prix").addEventListener("input", () => {
@@ -845,7 +897,155 @@ function collectFormParfums() {
   return { parfums: out };
 }
 
-const parseUrlLines = (txt) => [...new Set(txt.split(/\s*\n\s*/).map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u)))];
+/** Liens collés : un par ligne, ou séparés par des espaces / virgules suivies d'un espace. */
+const parseUrls = (txt) => String(txt || "").split(/\s+|,\s+/).map((u) => u.trim()).filter(Boolean);
+const isHttpUrl = (u) => /^https?:\/\/\S+$/i.test(u);
+
+// ---------- Photos du formulaire (liens et / ou fichiers envoyés) ----------
+// Liste ordonnée : la 1re = imageUrl (principale), les suivantes = images[] (galerie).
+// Élément : { url } (prête) ou { key, preview, progress } (envoi en cours).
+const MAX_PHOTOS = 12;
+let formImages = [];
+
+function renderGallery() {
+  const box = $("prod-gallery");
+  box.innerHTML = formImages.length
+    ? formImages.map((x, i) => {
+        const loading = !x.url;
+        return `
+      <div class="relative aspect-square bg-[#F4F0E8] border ${i === 0 ? "border-[#2C2A29] border-2" : "border-[#2C2A29]/15"} overflow-hidden group">
+        <img src="${esc(x.url || x.preview)}" alt="" class="w-full h-full object-cover ${loading ? "opacity-50" : ""}" loading="lazy" />
+        ${i === 0 ? `<span class="absolute top-1 left-1 px-1.5 py-0.5 bg-[#2C2A29] text-[#FDFBF7] text-[9px] uppercase tracking-[0.12em]">Principale</span>` : ""}
+        ${loading
+          ? `<div class="absolute inset-0 flex flex-col items-center justify-center gap-1 text-[11px] text-[#2C2A29]">
+               <span>Envoi… ${Math.round((x.progress || 0) * 100)}&nbsp;%</span>
+               <span class="w-3/4 h-1 bg-white/70"><span class="block h-full bg-[#2C2A29]" style="width:${Math.round((x.progress || 0) * 100)}%"></span></span>
+             </div>`
+          : `<div class="absolute inset-x-0 bottom-0 flex justify-between bg-white/85 text-[#2C2A29]">
+               <button type="button" data-img-move="${i}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Déplacer la photo ${i + 1} vers la gauche" class="flex-1 py-1 hover:bg-[#2C2A29] hover:text-white disabled:opacity-25">&larr;</button>
+               <button type="button" data-img-main="${i}" ${i === 0 ? "disabled" : ""} aria-label="Faire de la photo ${i + 1} l'image principale" title="Image principale" class="flex-1 py-1 hover:bg-[#2C2A29] hover:text-white disabled:opacity-25">&#9733;</button>
+               <button type="button" data-img-move="${i}" data-dir="1" ${i === formImages.length - 1 ? "disabled" : ""} aria-label="Déplacer la photo ${i + 1} vers la droite" class="flex-1 py-1 hover:bg-[#2C2A29] hover:text-white disabled:opacity-25">&rarr;</button>
+               <button type="button" data-img-remove="${i}" aria-label="Retirer la photo ${i + 1}" class="flex-1 py-1 text-red-700 hover:bg-red-700 hover:text-white">&times;</button>
+             </div>`}
+      </div>`;
+      }).join("")
+    : `<p class="col-span-full text-xs text-[#7F7973]">Aucune photo : le logo est affiché à la place.</p>`;
+}
+
+/** Ajoute des liens (doublons et liens invalides écartés). Renvoie le nombre ajouté. */
+function addImageUrls(list) {
+  const have = new Set(formImages.map((x) => x.url).filter(Boolean));
+  let added = 0, bad = 0, full = false;
+  for (const u of list) {
+    if (!isHttpUrl(u)) { bad++; continue; }
+    if (have.has(u)) continue;
+    if (formImages.length >= MAX_PHOTOS) { full = true; break; }
+    formImages.push({ url: u });
+    have.add(u);
+    added++;
+  }
+  renderGallery();
+  if (full) toast(`${MAX_PHOTOS} photos maximum par pâtisserie`);
+  else if (bad) toast(`${bad} lien${bad > 1 ? "s" : ""} ignoré${bad > 1 ? "s" : ""} (adresse https://… attendue)`);
+  return added;
+}
+
+/** Envoie des fichiers les uns après les autres ; chaque photo apparaît dès sa sélection. */
+async function addImageFiles(fileList) {
+  const files = [...(fileList || [])].filter(looksLikeImage);
+  if (!files.length) return toast("Aucune image dans la sélection");
+  const room = MAX_PHOTOS - formImages.length;
+  if (room <= 0) return toast(`${MAX_PHOTOS} photos maximum par pâtisserie`);
+  if (files.length > room) toast(`${MAX_PHOTOS} photos maximum : ${files.length - room} photo${files.length - room > 1 ? "s" : ""} ignorée${files.length - room > 1 ? "s" : ""}`);
+  const items = files.slice(0, room).map((file) => ({ key: ++photoKey, file, preview: URL.createObjectURL(file), progress: 0 }));
+  formImages.push(...items);
+  pendingUploads += items.length;
+  renderGallery();
+  let failed = 0, lastErr = null;
+  for (const item of items) {
+    try {
+      const url = await uploadImage(item.file, {
+        onProgress: (r) => { item.progress = r; if (formImages.includes(item)) renderGallery(); }
+      });
+      const i = formImages.indexOf(item);
+      // Photo retirée ou formulaire réinitialisé pendant l'envoi : on n'y touche plus
+      if (i >= 0) formImages[i] = { url };
+    } catch (err) {
+      console.error("Envoi de photo :", err);
+      failed++; lastErr = err;
+      const i = formImages.indexOf(item);
+      if (i >= 0) formImages.splice(i, 1);
+    } finally {
+      URL.revokeObjectURL(item.preview);
+      pendingUploads--;
+      renderGallery();
+    }
+  }
+  if (failed) toast(`${failed > 1 ? `${failed} photos non envoyées. ` : ""}${uploadErrorMessage(lastErr)}`);
+  else toast(items.length > 1 ? `${items.length} photos ajoutées` : "Photo ajoutée");
+}
+
+function setFormImages(urls) {
+  formImages = urls.map((url) => ({ url }));
+  renderGallery();
+}
+
+renderGallery();
+// Le bouton « Prendre une photo » n'est utile que sur téléphone / tablette
+if (window.matchMedia?.("(pointer: coarse)").matches) $("prod-img-camera-btn").classList.remove("hidden");
+["prod-img-files", "prod-img-camera"].forEach((id) => $(id).addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = ""; // permet de reprendre la même photo
+  if (files.length) addImageFiles(files);
+}));
+function addPastedUrls() {
+  const inp = $("prod-img-url");
+  const urls = parseUrls(inp.value);
+  if (!urls.length) return inp.focus();
+  addImageUrls(urls);
+  inp.value = "";
+}
+$("prod-img-url-add").addEventListener("click", addPastedUrls);
+$("prod-img-url").addEventListener("keydown", (e) => {
+  // Entrée = ajouter (Maj+Entrée = nouvelle ligne), sans envoyer le formulaire
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); addPastedUrls(); }
+});
+// Coller une image copiée (capture d'écran, image d'une page web…) n'importe où dans la zone Photos
+$("prod-img-zone").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter(looksLikeImage);
+  if (!files.length) return;
+  e.preventDefault();
+  addImageFiles(files);
+});
+// Glisser-déposer des fichiers (ou un lien d'image depuis une autre page)
+const imgZone = $("prod-img-zone");
+imgZone.addEventListener("dragover", (e) => { e.preventDefault(); imgZone.classList.add("bg-[#F4F0E8]"); });
+imgZone.addEventListener("dragleave", (e) => { if (!imgZone.contains(e.relatedTarget)) imgZone.classList.remove("bg-[#F4F0E8]"); });
+imgZone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  imgZone.classList.remove("bg-[#F4F0E8]");
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.length) return addImageFiles(files);
+  const txt = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
+  const urls = parseUrls(txt.split("\n").filter((l) => !l.startsWith("#")).join("\n"));
+  if (urls.length) addImageUrls(urls);
+});
+$("prod-gallery").addEventListener("click", (e) => {
+  const mv = e.target.closest("button[data-img-move]");
+  const main = e.target.closest("button[data-img-main]");
+  const rm = e.target.closest("button[data-img-remove]");
+  if (mv) {
+    const i = Number(mv.dataset.imgMove), j = i + Number(mv.dataset.dir);
+    if (j < 0 || j >= formImages.length) return;
+    [formImages[i], formImages[j]] = [formImages[j], formImages[i]];
+  } else if (main) {
+    const [x] = formImages.splice(Number(main.dataset.imgMain), 1);
+    formImages.unshift(x);
+  } else if (rm) {
+    formImages.splice(Number(rm.dataset.imgRemove), 1);
+  } else return;
+  renderGallery();
+});
 
 $("prod-saison-debut").innerHTML = monthOptions(1);
 $("prod-saison-fin").innerHTML = monthOptions(12);
@@ -936,6 +1136,7 @@ function resetProductForm() {
   renderFormTags();
   formParfums = [];
   renderFormParfums();
+  setFormImages([]);
   formSpecials = new Set();
   renderSpecialChecks();
   $("prod-edit-id").value = "";
@@ -953,6 +1154,9 @@ productForm.addEventListener("submit", (e) => {
   // La proposition de prix (ouverte par la saisie du revient) doit être tranchée avant d'enregistrer
   if (!$("price-modal").classList.contains("hidden")) return;
   const id = $("prod-edit-id").value;
+  if (pendingUploads > 0) return toast("Envoi des photos en cours… patientez quelques secondes");
+  // Lien collé mais pas encore ajouté : on l'ajoute plutôt que de le perdre
+  if (parseUrls($("prod-img-url").value).length) { addImageUrls(parseUrls($("prod-img-url").value)); $("prod-img-url").value = ""; }
   const pf = collectFormParfums();
   if (pf.error) {
     $("prod-parfums").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -972,8 +1176,9 @@ productForm.addEventListener("submit", (e) => {
     statut: $("prod-statut").value,
     brouillon: $("prod-brouillon").checked,
     saison: periode ? { debut: Number($("prod-saison-debut").value), fin: Number($("prod-saison-fin").value) } : null,
-    imageUrl: $("prod-image").value.trim(),
-    images: parseUrlLines($("prod-images").value),
+    // Photos : la 1re est la principale, les suivantes forment la galerie (même format qu'avant)
+    imageUrl: formImages[0]?.url || "",
+    images: formImages.slice(1).map((x) => x.url),
     description: $("prod-desc").value.trim(),
     conservation: $("prod-conservation").value.trim(),
     composition: $("prod-composition").value.trim(),
@@ -1130,9 +1335,8 @@ function editProduct(p) {
   $("prod-pour-nombre").value = p.prixPour?.nombre ?? "";
   $("prod-pour-max").value = p.prixPour?.nombreMax ?? "";
   $("prod-pour-unite").value = (p.prixPour?.unite || p.unite) === "pieces" ? "pieces" : "personnes";
-  $("prod-image").value = p.imageUrl || "";
+  setFormImages(productImages(p));
   $("prod-desc").value = p.description || "";
-  $("prod-images").value = (p.images || []).join("\n");
   $("prod-conservation").value = p.conservation || "";
   $("prod-composition").value = p.composition || "";
   $("prod-parts").value = p.parts || "";
@@ -1143,6 +1347,7 @@ function editProduct(p) {
   tagInput.value = "";
   renderFormTags();
   formParfums = (Array.isArray(p.parfums) ? p.parfums : []).map((x) => ({
+    _k: ++photoKey,
     nom: x?.nom || "", prix: x?.prix == null ? "" : String(x.prix), image: x?.image || "", dispo: x?.dispo !== false,
     description: x?.description || "", composition: x?.composition || ""
   }));
