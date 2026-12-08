@@ -157,6 +157,7 @@
             <fieldset id="prod-img-zone" class="sm:col-span-2 border border-[#2C2A29]/15 p-4 space-y-3 bg-[#FDFBF7] transition-colors">
               <legend class="px-2 text-[11px] uppercase tracking-[0.18em]">Photos (optionnel)</legend>
               <div id="prod-gallery" class="grid grid-cols-3 sm:grid-cols-5 gap-2"></div>
+              <div id="prod-photo-budget" class="hidden flex items-center gap-3 text-[11px] text-[#7F7973]" aria-live="polite"></div>
               <div class="flex flex-wrap items-center gap-2">
                 <label class="cursor-pointer px-3 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.12em] hover:bg-[#43403E] transition-colors focus-within:ring-2 focus-within:ring-[#2C2A29]/40">
                   <input type="file" id="prod-img-files" accept="image/*" multiple class="sr-only" />
@@ -174,7 +175,7 @@
                   <button type="button" id="prod-img-url-add" class="shrink-0 px-3 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Ajouter</button>
                 </div>
               </div>
-              <p class="text-xs text-[#7F7973]">La 1<sup>re</sup> photo est l'image principale (carte et panier) ; les suivantes complètent la galerie de la fiche produit. Flèches pour l'ordre, &#9733; pour choisir la principale. Sur téléphone, « Ajouter des photos » ouvre la galerie ou l'appareil photo. Glisser-déposer et coller (Ctrl+V) fonctionnent aussi. Les photos sont réduites automatiquement (1600 px) avant l'envoi.</p>
+              <p class="text-xs text-[#7F7973]">La 1<sup>re</sup> photo est l'image principale (carte et panier) ; les suivantes complètent la galerie de la fiche produit. Flèches pour l'ordre, &#9733; pour choisir la principale. Sur téléphone, « Ajouter des photos » ouvre la galerie ou l'appareil photo. Glisser-déposer et coller (Ctrl+V) fonctionnent aussi. Les photos importées sont compressées automatiquement et enregistrées dans la base (base64) : 1 Mo maximum par pâtisserie, parfums compris (~6 à 10 photos). Les liens https://… ne comptent pas.</p>
             </fieldset>
             <div class="sm:col-span-2">
               <label class="lbl" for="prod-desc">Description courte</label>

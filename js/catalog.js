@@ -319,7 +319,9 @@ export const ALLERGENES = [
   "Alcool"
 ];
 
-const isUrl = (u) => /^https?:\/\//i.test(String(u || "").trim());
+// Image affichable : lien http(s) ou photo importée depuis l'admin, stockée en base64 dans Firestore
+const isUrl = (u) => /^https?:\/\//i.test(String(u || "").trim())
+  || /^data:image\/(jpeg|png|webp|gif|avif);base64,/.test(String(u || "").trim());
 
 /** Image principale + images supplémentaires, sans doublon. */
 export function productImages(p) {

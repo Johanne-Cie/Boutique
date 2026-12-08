@@ -53,7 +53,9 @@ export function addItem(cart, product, qty = 1, parfumNom = "") {
     nom: product.nom,
     parfum: parfum?.nom || "",
     prix: parfum ? parfum.prix : Number(product.prix) || 0,
-    imageUrl: parfum?.image || product.imageUrl || "",
+    // Seuls les liens sont copiés : une photo base64 (~100 Ko) saturerait le localStorage, et l'image
+    // affichée vient de toute façon du catalogue en temps réel
+    imageUrl: [parfum?.image, product.imageUrl].find((u) => /^https?:\/\//i.test(String(u || ""))) || "",
     quantity: qty,
     date: cart.length ? cart[0].date : "",
     dateManual: false

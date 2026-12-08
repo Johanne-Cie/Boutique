@@ -1,48 +1,20 @@
-# Changements : photos dans l'admin (liens et / ou fichiers, photo du téléphone)
+## Photos en base64 dans Firestore (sans Firebase Storage)
 
-Dans le formulaire d'une pâtisserie, l'encadré **Photos** remplace les deux champs « Image principale (URL) » et « Images supplémentaires ». On peut ajouter des photos **par lien(s)**, **par fichier / photo du téléphone**, ou les deux, dans la même galerie. Même chose pour l'image d'un **parfum** (lien ou bouton « 📷 Photo »).
+Corrige l'erreur `storage/unknown` à l'envoi d'une photo : Firebase Storage exige le plan Blaze (obligatoire depuis février 2026), le projet reste en plan Spark. Les photos importées sont désormais enregistrées en base64 dans le document de la pâtisserie.
 
-**Données inchangées** : `imageUrl` (1re photo), `images` (les suivantes), `parfums[].image`. Les fichiers envoyés deviennent des adresses https Firebase Storage, enregistrées comme un lien collé. Rien à migrer ; la boutique (`index.html`, `produit.html`, `panier.html`…) n'est pas modifiée.
-
-| Fichier | Changement |
-|---|---|
-| `admin.html` | encadré « Photos » : vignettes, « Ajouter des photos » (multiple, galerie / appareil photo sur téléphone), « Prendre une photo » (téléphone / tablette uniquement), champ « coller un ou plusieurs liens » + « Ajouter » |
-| `js/admin.js` | galerie du formulaire : ajout par liens (plusieurs à la fois, doublons et liens invalides écartés), par fichiers, glisser-déposer, Ctrl+V ; progression de l'envoi sur chaque vignette ; ★ principale, flèches, × ; 12 photos max ; enregistrement bloqué tant qu'un envoi est en cours ; un lien collé mais pas encore ajouté est ajouté à l'enregistrement. Parfums : bouton « 📷 Photo » qui remplit le champ image (la ligne est retrouvée même si l'ordre change pendant l'envoi) |
-| `js/image-upload.js` (nouveau) | réduction et compression dans le navigateur (1600 px, WebP sinon JPEG, qualité 0,85, orientation EXIF, fond clair pour les PNG transparents ; GIF et petites photos envoyés tels quels), envoi dans Storage `produits/AAAA-MM/<id>.webp` avec cache 1 an, messages d'erreur clairs (Storage non activé, règles non déployées, format HEIC non lu, connexion…). SDK Storage chargé au premier envoi seulement |
-| `js/config.js` | `app` exporté (utilisé par `js/image-upload.js`) |
-| `storage.rules` (nouveau) | `produits/**` : lecture publique ; création / modification / suppression réservées à l'admin (même définition que `firestore.rules`), images JPEG / PNG / WebP / GIF / AVIF de moins de 8 Mo ; tout le reste fermé |
-| `firebase.json` | section `storage` ; `storage.rules` exclu de l'hébergement |
-| `README.md` | section « Photos » et prérequis Storage (plan Blaze, déploiement des règles) |
-
-Testé dans Chromium (ordinateur et iPhone émulé) avec Firebase simulé : liens multiples, fichiers JPEG 4000×3000 et PNG transparent → WebP, ordre / principale / retrait, enregistrement (`imageUrl` / `images`), modification d'une pâtisserie existante, photo de parfum, blocage pendant l'envoi, échec d'envoi.
-
-**À faire une fois** : activer Storage dans la console Firebase (plan Blaze requis) puis `firebase deploy --only storage`. En attendant, l'ajout par lien fonctionne comme avant.
-
----
-
-# Changements : temps de préparation par pâtisserie
-
-Chaque pâtisserie a un **temps de préparation en jours** (défaut 1). Les clients ne peuvent pas commander pour un retrait plus proche, et les rappels de cuisine des e-mails suivent le même délai. Donnée : le champ existant `patisseries/{id}.prepLeadDays` (jusqu'ici utilisé seulement par les e-mails) : **rien à migrer**, les pâtisseries sans valeur prennent 1 jour.
+**Données** : `imageUrl`, `images[]`, `parfums[].image` acceptent un lien https://… (inchangé) **ou** une image `data:image/webp;base64,…`. Rien à migrer.
 
 | Fichier | Changement |
 |---|---|
-| `admin.html` | champ renommé **« Temps de préparation (jours) »**, de 1 à 60, aide mise à jour |
-| `js/admin.js` | validation 1 à 60 ; mention « Préparation : N jours (par défaut) » sur chaque fiche de la liste |
-| `js/catalog.js` | `prepDays()`, `earliestPickupISO()`, `addDaysISO()`, `formatPrepDays()`, `DEFAULT_PREP_DAYS` ; « Précommande dès… » tient compte du délai |
-| `js/panier.js` | date minimale de chaque article = aujourd'hui + temps de préparation (calendrier, fenêtre de saison, message « Date trop proche… retrait possible à partir du… », blocage de la validation) ; délai copié sur l'article commandé (`articles[].prepLeadDays`) |
-| `js/produit.js` | bloc « Temps de préparation » sous « Retrait à l'atelier » |
-| `js/client-orders.js` | « Recommander » : fenêtre de précommande calculée avec le délai |
-| `scripts/lib/schedule.js` | temps de préparation : pâtisserie, sinon copie sur l'article, sinon défaut ; **Courses au plus tard la veille des Fourneaux** (avant, une bûche à 4 jours avait ses courses à J-3, après le début de la préparation) |
-| `scripts/tests/schedule.test.js` | test multi-dates ajusté, 2 nouveaux tests (50 au total, tous verts) |
-| `README.md`, `docs/EMAILS.md` | documentation |
+| `js/image-upload.js` | réécrit : compression adaptative vers une data URL (1280 px puis moins, WebP sinon JPEG, qualité 0,82 → 0,52) jusqu'à tenir dans la place demandée (~105 Ko par photo) ; `isImageSrc`, `isDataImage`, budget `PHOTO_BUDGET` (880 Ko) et `DOC_LIMIT` (1 Mo) ; plus aucun appel à Storage |
+| `js/admin.js` | photos de la galerie et des parfums converties en base64 ; place restante calculée avant chaque photo ; jauge « Photos importées : x Ko / 880 Ko » ; enregistrement refusé si le document dépasse 1 Mo ; image de parfum : champ caché + champ lien visible (la base64 n'est pas affichée) et bouton × ; validations https étendues aux images base64 ; toasts longs affichés plus longtemps |
+| `admin.html` | jauge `#prod-photo-budget`, texte d'aide |
+| `js/catalog.js` | `productImages` et images de parfum : base64 acceptée en plus des liens |
+| `js/cart.js` | le panier (`localStorage`) ne copie que les liens, jamais une image base64 |
+| `firebase.json`, `storage.rules` | section `storage` retirée, `storage.rules` supprimé : `firebase deploy --only hosting,firestore:rules` |
+| `README.md` | section Photos réécrite (contraintes de taille) |
 
-Limite : les règles Firestore ne peuvent pas parcourir les articles d'une commande pour vérifier chaque délai ; le contrôle est fait par la boutique (comme la saisonnalité). L'atelier garde la main pour refuser une commande.
-
----
-
-# Changements : e-mails automatiques (GitHub Actions + Firestore + Gmail)
-
-Mise en place et réglages : **[docs/EMAILS.md](docs/EMAILS.md)**.
+**Limites** : 1 Mio par document Firestore (≈ 6 à 10 photos importées par pâtisserie, liens illimités) ; le catalogue temps réel transporte les photos, donc rester raisonnable.
 
 ## Fichiers modifiés (4)
 
