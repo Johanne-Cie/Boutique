@@ -331,21 +331,6 @@ export function productImages(p) {
 
 export const productUrl = (id) => `produit.html?id=${encodeURIComponent(id)}`;
 
-/** Le produit se compte-t-il en pièces (et non en parts / personnes) ? */
-export const isPieces = (p) => (p?.prixPour?.unite || p?.unite) === "pieces";
-
-/**
- * "4" -> "4 parts" ; "1" -> "1 part" ; un texte libre ("6 à 8 parts") est conservé tel quel.
- * Produit vendu à la pièce : "12" -> "12 pièces", et "part(s)" devient "pièce(s)" dans un texte libre.
- */
-export function formatParts(v, pieces = false) {
-  const t = String(v ?? "").trim();
-  if (!t) return "";
-  const [singulier, pluriel] = pieces ? ["pièce", "pièces"] : ["part", "parts"];
-  if (/^\d+$/.test(t)) return `${t} ${Number(t) > 1 ? pluriel : singulier}`;
-  return pieces ? t.replace(/\b(p)art(s?)\b/gi, (_, p, s) => `${p}ièce${s}`) : t;
-}
-
 // ---------- Ce que couvre le prix : "4 personnes", "6 à 8 personnes", "12 pièces", "1 pièce" ----------
 const UNITES = { personnes: ["personne", "personnes"], pieces: ["pièce", "pièces"] };
 

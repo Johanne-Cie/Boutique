@@ -2,7 +2,7 @@ import { $, showToast, saveCart, catalog, subscribeCatalog, subscribeShopSetting
 import { loadCart, addItem } from "./cart.js";
 import {
   esc, formatPrice, getAvailability, groupByCategory, seasonLabel,
-  productUrl, formatParts, isPieces, formatPrixPour, shopGroups, isOrderable, isPreorder, preorderLabel,
+  productUrl, formatPrixPour, shopGroups, isOrderable, isPreorder, preorderLabel,
   productTags, allTags, hasTag, tagKey,
   productParfums, findParfum, formatDisplayPrice, defaultParfum, descriptionForParfum, formatMonthDay
 } from "./catalog.js";
@@ -194,7 +194,6 @@ function productCard(p, catLabel) {
   const preorder = isPreorder(p);           // hors saison, mais commandable pour une date dans sa saison
   const blocked = !isOrderable(p);          // épuisé ou retiré manuellement
   const season = seasonLabel(p.saison);
-  const parts = formatParts(p.parts, isPieces(p));
   const pour = formatPrixPour(p.prixPour);
   const tags = productTags(p);
   const parfums = productParfums(p);
@@ -225,8 +224,7 @@ function productCard(p, catLabel) {
           <a href="${link}" class="card-photo block relative aspect-[4/3] overflow-hidden border-b border-[#2C2A29]/10 bg-[#F4F0E8]" aria-label="Voir ${esc(p.nom)}">${img}${badge}</a>
           ${heartButton(p.id, p.nom, "absolute bottom-3 right-3")}
         </div>
-        ${parts ? `<p class="px-6 pt-3 text-[10px] uppercase tracking-[0.22em] text-[#2C2A29]">${esc(parts)}</p>` : ""}
-        <div class="${parts ? "px-6 pb-6 pt-2" : "p-6"} space-y-2">
+        <div class="p-6 space-y-2">
           <p class="text-[10px] uppercase tracking-[0.22em] text-[#7F7973]">${esc(catLabel)}</p>
           <div class="flex items-baseline justify-between gap-3">
             <h2 class="font-serif text-2xl text-[#2C2A29] leading-snug"><a href="${link}" class="hover:underline underline-offset-4">${esc(p.nom || "Pâtisserie")}</a></h2>

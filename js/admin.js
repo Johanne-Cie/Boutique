@@ -21,7 +21,7 @@ import {
 import { normalizeLoyalty, DEFAULT_LOYALTY } from "./loyalty.js";
 import { createOrderWatcher, showAlert, mountNotifOptIn, notifPermission, orderNumber } from "./web-notify.js";
 import {
-  collection, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, doc, serverTimestamp
+  collection, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, doc, serverTimestamp, deleteField
 } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 import {
   GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
@@ -1237,7 +1237,6 @@ productForm.addEventListener("submit", (e) => {
     description: $("prod-desc").value.trim(),
     conservation: $("prod-conservation").value.trim(),
     composition: $("prod-composition").value.trim(),
-    parts: $("prod-parts").value.trim(),
     poids: $("prod-poids").value.trim(),
     // Temps de préparation (jours) : date de retrait minimale en boutique (js/panier.js) et rappel
     // « Fourneaux » des e-mails de l'atelier (scripts/lib/schedule.js) ; vide = défaut (1 jour)
@@ -1270,7 +1269,8 @@ productForm.addEventListener("submit", (e) => {
   run(async () => {
     let pid = id;
     let offer = null;
-    if (id) await updateDoc(doc(db, "patisseries", id), data);
+    // « parts » (ancien champ, doublon de « Le prix correspond à ») est effacé à la mise à jour
+    if (id) await updateDoc(doc(db, "patisseries", id), { ...data, parts: deleteField() });
     else pid = (await addDoc(collection(db, "patisseries"), { ...data, createdAt: serverTimestamp() })).id;
     // Lien de recette : collection privée « recettes », jamais dans « patisseries » (lue par la boutique)
     if (recette !== recipeUrl(pid) && (recette || state.recettes[pid])) await writeRecipe(pid, recette);
@@ -1400,7 +1400,6 @@ function editProduct(p) {
   $("prod-desc").value = p.description || "";
   $("prod-conservation").value = p.conservation || "";
   $("prod-composition").value = p.composition || "";
-  $("prod-parts").value = p.parts || "";
   $("prod-poids").value = p.poids || "";
   $("prod-prep").value = p.prepLeadDays ?? "";
   document.querySelectorAll(".prod-allergene").forEach((c) => { c.checked = (p.allergenes || []).includes(c.value); });

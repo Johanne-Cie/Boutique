@@ -4,7 +4,7 @@ import { loadCart, getCartTotal, setItemDate, applyFirstDateToAll, removeItem } 
 import {
   ADMIN_EMAIL, esc, formatPrice, formatDateFR, parseISODate,
   prepDays, earliestPickupISO, formatPrepDays,
-  getAvailability, seasonLabel, productUrl, isOrderable, isPreorder, seasonWindow, formatParts, isPieces,
+  getAvailability, seasonLabel, productUrl, isOrderable, isPreorder, seasonWindow, formatPrixPour,
   productParfums, findParfum, articleLabel
 } from "./catalog.js";
 import { mountAuthGate, watchUser, logout } from "./auth-ui.js";
@@ -159,13 +159,13 @@ function renderCart() {
     .map((item) => {
       const live = liveOf(item);
       const pre = live && isPreorder(live);
-      const parts = live ? formatParts(live.parts, isPieces(live)) : "";
+      const pour = live ? formatPrixPour(live.prixPour) : "";
       return `
       <div class="flex items-center justify-between gap-4 p-4 border border-[#2C2A29]/15 bg-white">
         <div class="min-w-0 flex-1">
           <h3 class="font-serif text-xl text-[#2C2A29] truncate"><a href="${productUrl(item.id)}${item.parfum ? `&parfum=${encodeURIComponent(item.parfum)}` : ""}" class="hover:underline underline-offset-4">${esc(item.nom)}</a></h3>
           ${item.parfum ? `<p class="text-xs text-[#2C2A29] mt-0.5">Parfum : <strong class="font-medium">${esc(item.parfum)}</strong></p>` : ""}
-          ${parts ? `<p class="text-[10px] uppercase tracking-[0.22em] text-[#2C2A29] mt-0.5">${esc(parts)}</p>` : ""}
+          ${pour ? `<p class="text-[10px] uppercase tracking-[0.22em] text-[#2C2A29] mt-0.5">Pour ${esc(pour)}</p>` : ""}
           <p class="text-xs text-[#7F7973] mt-0.5">${formatPrice(item.prix)} / pièce${pre ? ` &bull; <span class="text-[#2C2A29]">précommande</span>` : ""}</p>
         </div>
         <div class="flex items-center border border-[#2C2A29]/25">

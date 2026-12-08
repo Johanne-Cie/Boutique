@@ -1,3 +1,17 @@
+## Admin pâtisserie : suppression du doublon « Nombre de parts / pièces »
+
+Le nombre de parts / personnes était saisi deux fois : dans « Le prix correspond à » et dans « Fiche produit (détails) ». Seul le premier est conservé.
+
+| Fichier | Changement |
+|---|---|
+| `admin.html` | champ `#prod-parts` retiré de la fiche produit (seul le poids reste à cet endroit) |
+| `js/admin.js` | `parts` n'est plus lu ni enregistré ; l'ancien champ est effacé (`deleteField()`) à la prochaine mise à jour de la pâtisserie |
+| `js/app.js` | carte : ligne « X parts » sous la photo retirée (« Pour X personnes » reste sous le prix) |
+| `js/produit.js` | fiche : « Pour X parts » retiré des détails (déjà affiché sous le prix) |
+| `js/panier.js` | panier : affiche « Pour X personnes / pièces » (issu de `prixPour`) au lieu des parts |
+| `js/catalog.js` | `formatParts` et `isPieces` supprimés (plus utilisés) |
+| `README.md` | mentions des parts mises à jour |
+
 ## Photos en base64 dans Firestore (sans Firebase Storage)
 
 Corrige l'erreur `storage/unknown` à l'envoi d'une photo : Firebase Storage exige le plan Blaze (obligatoire depuis février 2026), le projet reste en plan Spark. Les photos importées sont désormais enregistrées en base64 dans le document de la pâtisserie.
