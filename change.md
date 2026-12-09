@@ -1,3 +1,18 @@
+## Boutique : créations hors saison masquées par défaut, rappel des contenants
+
+**Case « Afficher les créations hors saison »** (index), décochée par défaut : les créations hors de leur saison ou retirées manuellement (« Hors-Saison ») sont masquées partout sur la carte tant qu'elle n'est pas cochée.
+
+**Contenants réutilisables** : message dans le panier, avant « Valider la commande » et sur la confirmation, demandant de rapporter les contenants (caution possible sinon).
+
+| Fichier | Changement |
+|---|---|
+| `js/catalog.js` | `isOutOfSeason(p, date)` : hors période de saison, ou statut « Hors-Saison » (une création épuisée de saison n'est pas concernée) |
+| `index.html` | ligne `#season-filter-row` (case + compteur) sous le filtre par tag ; message vide générique (`#tag-empty-title`, bouton « Afficher les créations hors saison ») |
+| `js/app.js` | état `showOutOfSeason` (faux par défaut) appliqué à `visibleProducts` et à la liste des tags ; mémorisé avec la position (`sessionStorage`) ; rafraîchi toutes les 5 min au changement de mois |
+| `panier.html` | encadré `#containers-notice` avant le bouton de validation, rappel sur `#order-confirmation` |
+| `css/styles.css` | styles `.season-toggle` et `.containers-notice` |
+| `README.md` | sections Boutique mises à jour |
+
 ## Admin pâtisserie : suppression du doublon « Nombre de parts / pièces »
 
 Le nombre de parts / personnes était saisi deux fois : dans « Le prix correspond à » et dans « Fiche produit (détails) ». Seul le premier est conservé.

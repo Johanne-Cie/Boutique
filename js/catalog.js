@@ -267,6 +267,15 @@ function allParfumsOut(product) {
   return list.length > 0 && list.every((x) => x?.dispo === false);
 }
 
+/**
+ * Hors saisonnalité aujourd'hui : création saisonnière hors de sa période, ou retirée
+ * manuellement (« Hors-Saison »). Masquée par défaut sur la carte (case « Afficher les
+ * créations hors saison »). Une création épuisée mais de saison n'est pas concernée.
+ */
+export function isOutOfSeason(product, date = new Date()) {
+  return normalizeStatut(product?.statut) === "Hors-Saison" || !isInSeason(product?.saison, date);
+}
+
 /** Précommande : commandable, mais pas en saison aujourd'hui. */
 export function isPreorder(product, date = new Date()) {
   return isOrderable(product) && !isInSeason(product.saison, date);

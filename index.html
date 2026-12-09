@@ -57,11 +57,21 @@
           <select id="tag-filter" class="tag-select"></select>
           <button type="button" id="tag-filter-clear" class="hidden text-[11px] uppercase tracking-[0.18em] underline underline-offset-4 text-[#7F7973] hover:text-[#2C2A29]">Effacer</button>
         </div>
+        <!-- Créations hors saisonnalité : masquées par défaut (js/app.js) -->
+        <div id="season-filter-row" class="hidden flex items-center justify-center px-1">
+          <label for="season-filter" class="season-toggle">
+            <input type="checkbox" id="season-filter" />
+            <span>Afficher les créations hors saison <span id="season-filter-count" class="text-[#7F7973]"></span></span>
+          </label>
+        </div>
       </div>
 
       <div id="tag-empty" class="hidden text-center py-16 border border-[#2C2A29]/15 bg-white/50 px-6">
-        <p class="font-serif text-2xl text-[#2C2A29] mb-3">Aucune pâtisserie avec ce tag pour le moment</p>
-        <button type="button" data-clear-tag class="text-xs uppercase tracking-[0.18em] underline underline-offset-4">Voir toute la carte</button>
+        <p id="tag-empty-title" class="font-serif text-2xl text-[#2C2A29] mb-3">Aucune pâtisserie avec ce tag pour le moment</p>
+        <div class="flex flex-wrap justify-center gap-x-6 gap-y-2">
+          <button type="button" id="tag-empty-clear" data-clear-tag class="text-xs uppercase tracking-[0.18em] underline underline-offset-4">Voir toute la carte</button>
+          <button type="button" id="tag-empty-season" data-show-season class="hidden text-xs uppercase tracking-[0.18em] underline underline-offset-4">Afficher les créations hors saison</button>
+        </div>
       </div>
 
       <div id="products-grid" class="space-y-12"></div>

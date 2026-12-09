@@ -2,7 +2,7 @@ import { $, showToast, saveCart, catalog, subscribeCatalog, subscribeShopSetting
 import { loadCart, addItem } from "./cart.js";
 import {
   esc, formatPrice, getAvailability, groupByCategory, seasonLabel,
-  productUrl, formatPrixPour, shopGroups, isOrderable, isPreorder, preorderLabel,
+  productUrl, formatPrixPour, shopGroups, isOrderable, isPreorder, preorderLabel, isOutOfSeason,
   productTags, allTags, hasTag, tagKey,
   productParfums, findParfum, formatDisplayPrice, defaultParfum, descriptionForParfum, formatMonthDay
 } from "./catalog.js";
@@ -25,7 +25,8 @@ const state = {
   activeCategory: null,   // catégorie en cours (scrollspy)
   parfums: {},            // parfum choisi sur chaque carte : { [idPâtisserie]: nom }
   tag: "",                // tag choisi dans le filtre ("" = toute la carte)
-  tagFilterOn: true       // liste « Filtrer par tag » affichée (réglage admin, parametres/boutique)
+  tagFilterOn: true,      // liste « Filtrer par tag » affichée (réglage admin, parametres/boutique)
+  showOutOfSeason: false  // case « Afficher les créations hors saison » (décochée par défaut)
 };
 
 const siteHeader = document.querySelector("header");
@@ -35,6 +36,9 @@ const tagRow = $("tag-filter-row");
 const tagSelect = $("tag-filter");
 const tagClear = $("tag-filter-clear");
 const tagEmpty = $("tag-empty");
+const seasonRow = $("season-filter-row");
+const seasonBox = $("season-filter");
+const seasonCount = $("season-filter-count");
 const productsGrid = $("products-grid");
 const emptyCatalog = $("empty-catalog");
 
@@ -63,12 +67,16 @@ new ResizeObserver(syncStickyOffsets).observe(siteHeader);
 const stickyOffset = () => siteHeader.offsetHeight + categoriesBar.offsetHeight;
 
 // ---------- Filtre par tag ----------
-/** Pâtisseries affichées : toutes, ou celles qui portent le tag choisi. */
-const visibleProducts = () => (state.tag ? catalog.products.filter((p) => hasTag(p, state.tag)) : catalog.products);
+/**
+ * Pâtisseries affichées : celles de saison (ou toutes si la case « hors saison » est cochée),
+ * puis, si un tag est choisi, celles qui le portent.
+ */
+const seasonalProducts = () => (state.showOutOfSeason ? catalog.products : catalog.products.filter((p) => !isOutOfSeason(p)));
+const visibleProducts = () => (state.tag ? seasonalProducts().filter((p) => hasTag(p, state.tag)) : seasonalProducts());
 const visibleGroups = () => shopGroups(catalog.categories, visibleProducts(), getFavorites(), { previewId: PREVIEW_ID });
 
 function renderTagFilter() {
-  const tags = state.tagFilterOn ? allTags(catalog.products) : [];
+  const tags = state.tagFilterOn ? allTags(seasonalProducts()) : [];
   // filtre désactivé par l'atelier, ou tag retiré par l'atelier entre-temps : on revient à toute la carte
   if (state.tag && !tags.some((t) => tagKey(t) === tagKey(state.tag))) state.tag = "";
   else if (state.tag) state.tag = tags.find((t) => tagKey(t) === tagKey(state.tag));
@@ -93,8 +101,31 @@ function setTag(tag) {
 }
 
 tagSelect.addEventListener("change", () => setTag(tagSelect.value));
+
+// ---------- Créations hors saisonnalité ----------
+// Masquées par défaut ; la case n'apparaît que s'il en existe au moins une.
+function renderSeasonFilter() {
+  const n = catalog.products.filter((p) => isOutOfSeason(p)).length;
+  seasonRow.classList.toggle("hidden", n === 0);
+  seasonBox.checked = state.showOutOfSeason;
+  seasonCount.textContent = n ? `(${n})` : "";
+}
+
+function setShowOutOfSeason(on) {
+  state.showOutOfSeason = Boolean(on);
+  renderSeasonFilter();
+  renderTagFilter();   // un tag porté uniquement par des créations hors saison disparaît de la liste
+  renderCategories();
+  renderProducts();
+  updateActiveCategory(true);
+}
+
+seasonBox.addEventListener("change", () => setShowOutOfSeason(seasonBox.checked));
 tagClear.addEventListener("click", () => setTag(""));
-tagEmpty.addEventListener("click", (e) => { if (e.target.closest("[data-clear-tag]")) setTag(""); });
+tagEmpty.addEventListener("click", (e) => {
+  if (e.target.closest("[data-clear-tag]")) setTag("");
+  else if (e.target.closest("[data-show-season]")) setShowOutOfSeason(true);
+});
 
 function renderCategories() {
   const groups = visibleGroups();
@@ -269,6 +300,15 @@ function renderProducts() {
   emptyCatalog.classList.add("hidden");
   const groups = visibleGroups();
   tagEmpty.classList.toggle("hidden", groups.length > 0);
+  if (!groups.length) {
+    // rien à montrer : à cause du tag choisi, ou parce que toute la carte est hors saison
+    const hiddenBySeason = !state.showOutOfSeason && catalog.products.some((p) => isOutOfSeason(p));
+    $("tag-empty-title").textContent = state.tag
+      ? "Aucune pâtisserie avec ce tag pour le moment"
+      : "Aucune création de saison pour le moment";
+    $("tag-empty-clear").classList.toggle("hidden", !state.tag);
+    $("tag-empty-season").classList.toggle("hidden", !hiddenBySeason);
+  }
 
   // Dans la fausse catégorie « Best-Sellers », chaque carte indique sa vraie catégorie
   const realName = new Map(groupByCategory(catalog.categories, catalog.products).flatMap((g) => g.products.map((p) => [p.id, g.nom])));
@@ -387,7 +427,7 @@ onFavoritesChange(() => {
 // Un lien vers une catégorie (index.html#cat-ID, fil d'Ariane de la fiche) fait défiler jusqu'à elle.
 function saveListState() {
   if (!catalog.ready) return;
-  sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify({ y: window.scrollY, tag: state.tag }));
+  sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify({ y: window.scrollY, tag: state.tag, horsSaison: state.showOutOfSeason }));
 }
 window.addEventListener("pagehide", saveListState);
 
@@ -400,8 +440,12 @@ function applyInitialPosition() {
   try { saved = JSON.parse(sessionStorage.getItem(LIST_STATE_KEY) || "null"); } catch { /* ignoré */ }
 
   if (wantsRestore && saved) {
-    if (state.tagFilterOn && saved.tag && saved.tag !== state.tag) {
-      state.tag = saved.tag;
+    const seasonChanged = saved.horsSaison === true && !state.showOutOfSeason;
+    if (seasonChanged) state.showOutOfSeason = true;
+    const tagChanged = state.tagFilterOn && saved.tag && saved.tag !== state.tag;
+    if (tagChanged) state.tag = saved.tag;
+    if (seasonChanged || tagChanged) {
+      renderSeasonFilter();
       renderTagFilter();
       renderCategories();
       renderProducts();
@@ -425,13 +469,17 @@ subscribeShopSettings((reglages) => {
 
 // Une catégorie spéciale apparaît / disparaît d'elle-même (minuit le 1er décembre, par ex.),
 // même si la page reste ouverte : on vérifie régulièrement si la liste a changé.
-const liveSpecialKey = () => visibleGroups().filter((g) => g.special).map((g) => g.id).join("|");
+// (vaut aussi pour les créations qui entrent ou sortent de leur saison au changement de mois)
+const liveSpecialKey = () => visibleGroups().filter((g) => g.special).map((g) => g.id).join("|") +
+  "#" + catalog.products.filter((p) => isOutOfSeason(p)).map((p) => p.id).join("|");
 let lastSpecialKey = null;
 setInterval(() => {
   if (!catalog.ready || document.hidden) return;
   const key = liveSpecialKey();
   if (key === lastSpecialKey) return;
   lastSpecialKey = key;
+  renderSeasonFilter();
+  renderTagFilter();
   renderCategories();
   renderProducts();
 }, 5 * 60 * 1000);
@@ -439,6 +487,7 @@ setInterval(() => {
 let positioned = false;
 subscribeCatalog(() => {
   if (catalog.ready) lastSpecialKey = liveSpecialKey();
+  renderSeasonFilter();
   renderTagFilter();
   renderCategories();
   renderProducts();
