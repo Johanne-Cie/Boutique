@@ -88,6 +88,21 @@ function renderLoyalty() {
 }
 
 // ---------- Historique ----------
+/** Modifications faites par l'atelier (quantités, dates, articles) : la dernière est détaillée. */
+function modificationsClient(o) {
+  const mods = Array.isArray(o.modifications) ? o.modifications : [];
+  if (!mods.length) return "";
+  const m = mods.at(-1);
+  const le = new Date(m.le).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  return `
+    <div class="text-xs bg-amber-50 border border-amber-200 text-amber-900 p-3 space-y-1">
+      <p><strong>Commande modifiée par la maison le ${esc(le)}</strong>${m.motif ? ` : ${esc(m.motif)}` : ""}</p>
+      <ul class="list-disc pl-4">${(m.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      ${m.ancienTotal !== m.nouveauTotal ? `<p>Total : ${formatPrice(m.ancienTotal)} → ${formatPrice(m.nouveauTotal)}</p>` : ""}
+      ${mods.length > 1 ? `<p class="text-amber-800/80">${mods.length - 1} modification${mods.length > 2 ? "s" : ""} précédente${mods.length > 2 ? "s" : ""}.</p>` : ""}
+    </div>`;
+}
+
 function renderOrders() {
   const box = $("my-orders");
   if (state.orders === null) {
@@ -132,6 +147,7 @@ function renderOrders() {
           </div>
         </div>
         <ul class="text-xs space-y-1.5">${lines}</ul>
+        ${modificationsClient(o)}
         ${o.prixAjuste ? `<p class="text-xs text-[#7F7973]">Prix ajusté par la maison : ${formatPrice(o.prixAjuste.ancien)} → ${formatPrice(o.total)}${o.prixAjuste.motif ? ` (${esc(o.prixAjuste.motif)})` : ""}.</p>` : ""}
         ${o.remiseAnnulee ? `<p class="text-xs text-[#7F7973]">La remise fidélité n'a pas été appliquée : vos ${o.remiseAnnulee.points} pts vous ont été rendus.</p>` : ""}
         ${o.remise?.montant ? `<p class="text-xs text-[#7F7973]">Remise fidélité : −${formatPrice(o.remise.montant)} (${o.remise.points} pts utilisés${["Refusée", "Annulée"].includes(statut) ? ", rendus" : ""})</p>` : ""}

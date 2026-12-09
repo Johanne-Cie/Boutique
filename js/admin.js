@@ -7,7 +7,7 @@ import {
   productParfums, cleanParfumName, parfumKey, articleLabel, formatDisplayPrice, PARFUM_MAX_LENGTH,
   isSpecialCategory, isSpecialLive, SPECIAL_ANIMATIONS, DEFAULT_SPECIAL_PERIOD, normalizeSpecialPeriod,
   specialPeriodLabel, nextSpecialStart, productSpecialIds, monthDay, cleanMonthDay, formatMonthDay,
-  prepDays, formatPrepDays, productImages
+  prepDays, formatPrepDays, productImages, isOrderable, isPreorder, findParfum
 } from "./catalog.js";
 import {
   imageToDataUrl, uploadErrorMessage, logUploadError, looksLikeImage,
@@ -18,7 +18,10 @@ import {
   formatPct, formatNum, formatDateShort, globalIndexSeries, lineChartSVG,
   suggestSellingPrice, targetPrice, markupPct, pricingRuleLabel, normalizePricing, DEFAULT_PRICING
 } from "./costs.js";
-import { normalizeLoyalty, DEFAULT_LOYALTY } from "./loyalty.js";
+import { normalizeLoyalty, DEFAULT_LOYALTY, pointsFor } from "./loyalty.js";
+import { draftFromOrder, editedArticles, editedTotals, describeChanges, validateDraft, buildOrderUpdate, MAX_QTY } from "./order-edit.js";
+import { buildAccounts, filterAccounts, loyaltyLedger, ACCOUNT_SORTS } from "./admin-clients.js";
+import { normalizeConges, closureOn, orderBlock, periodLabel, periodDays } from "./conges.js";
 import { createOrderWatcher, showAlert, mountNotifOptIn, notifPermission, orderNumber } from "./web-notify.js";
 import {
   collection, onSnapshot, addDoc, updateDoc, setDoc, deleteDoc, doc, serverTimestamp, deleteField
@@ -47,7 +50,13 @@ const state = {
   loyaltyDraft: null,                         // paliers en cours d'édition
   shop: normalizeShopSettings(null),          // réglages de la boutique (parametres/boutique, public)
   dirty: { pricing: false, loyalty: false, shop: false },  // un formulaire en cours d'édition n'est pas écrasé par le temps réel
-  priceEdit: null                             // ajustement de prix en cours : { id, total, motif, annulerRemise }
+  priceEdit: null,                            // ajustement de prix en cours : { id, total, motif, annulerRemise }
+  clients: [],                                // profils clients/{uid} (e-mail, nom, dates, favoris)
+  clientsSearch: "",
+  clientsSort: "recent",
+  clientSel: null,                            // compte dont la fiche est ouverte (uid)
+  edit: null,                                 // modification de commande en cours (voir js/order-edit.js)
+  conges: []                                  // périodes de fermeture (parametres/conges, voir js/conges.js)
 };
 let unsubscribers = [];
 
@@ -163,12 +172,24 @@ function startListeners() {
       (err) => { console.error(err); $("recettes-error").classList.remove("hidden"); }
     ),
     onSnapshot(
+      collection(db, "clients"),
+      (snap) => {
+        state.clients = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        $("clients-error").classList.add("hidden");
+        renderClients();
+      },
+      (err) => { console.error(err); $("clients-error").classList.remove("hidden"); }
+    ),
+    onSnapshot(
       collection(db, "commandes"),
       (snap) => {
         state.orders = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
           .sort((a, b) => (b.createdAt?.toMillis?.() ?? Date.now()) - (a.createdAt?.toMillis?.() ?? Date.now()));
         renderOrders();
+        renderClients();
+        renderConges();
+        if (state.edit) renderEditSummary();
         if (!snap.metadata.hasPendingWrites) alertAdmin(watchAdminOrders(state.orders));
       },
       (err) => {
@@ -176,6 +197,12 @@ function startListeners() {
         $("orders-list").innerHTML = `<p class="text-xs text-red-700">Lecture des commandes refusée. Vérifiez que les règles Firestore (firestore.rules) sont déployées.</p>`;
       }
     ),
+    onSnapshot(doc(db, "parametres", "conges"), (snap) => {
+      state.conges = normalizeConges(snap.data());
+      $("conges-error").classList.add("hidden");
+      renderConges();
+      if (state.edit) renderEditSummary();
+    }, (err) => { console.error(err); $("conges-error").classList.remove("hidden"); }),
     onSnapshot(doc(db, "parametres", "prix"), (snap) => {
       state.pricing = normalizePricing(snap.data());
       renderSettings();
@@ -183,6 +210,7 @@ function startListeners() {
     onSnapshot(doc(db, "parametres", "fidelite"), (snap) => {
       state.loyalty = normalizeLoyalty(snap.exists() ? snap.data() : DEFAULT_LOYALTY);
       renderSettings();
+      renderClients();
     }, (err) => console.warn("Paramètres de fidélité :", err)),
     onSnapshot(doc(db, "parametres", "boutique"), (snap) => {
       state.shop = normalizeShopSettings(snap.data());
@@ -225,7 +253,7 @@ mountNotifOptIn($("notif-admin-banner"), { texte: "Être alerté à chaque nouve
 if (notifPermission() !== "default") $("notif-admin-banner")?.classList.add("hidden");
 
 // ---------------- Onglets ----------------
-const TABS = ["commandes", "patisseries", "categories", "couts", "parametres"];
+const TABS = ["commandes", "clients", "conges", "patisseries", "categories", "couts", "parametres"];
 function showTab(tab) {
   state.tab = tab;
   TABS.forEach((t) => $(`tab-${t}`).classList.toggle("hidden", t !== tab));
@@ -368,11 +396,11 @@ function renderByOrder() {
     const cancelledByClient = statut === "Annulée" && o.annuleePar === "client";
 
     return `
-      <article class="border ${statut === "En attente" ? "border-[#2C2A29]" : "border-[#2C2A29]/15"} bg-white p-5 sm:p-6 space-y-4">
+      <article id="order-${esc(o.id)}" class="border ${statut === "En attente" ? "border-[#2C2A29]" : "border-[#2C2A29]/15"} bg-white p-5 sm:p-6 space-y-4 scroll-mt-6">
         <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A29]/10 pb-3">
           <div>
             <span class="text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">Commande #${esc(shortId(o))}</span>
-            <p class="text-sm font-medium mt-0.5">${esc(o.userEmail || "Client")}</p>
+            <p class="text-sm font-medium mt-0.5"><button type="button" data-action="client-open" data-id="${esc(accountKey(o))}" class="hover:underline underline-offset-4 text-left" title="Voir le compte, la fidélité et les commandes de ce client">${esc(o.userEmail || "Client")}</button></p>
             <p class="text-[10px] text-[#7F7973] mt-0.5">Passée le ${esc(placed)}</p>
           </div>
           <div class="text-right space-y-2">
@@ -385,6 +413,7 @@ function renderByOrder() {
         ${o.remise?.montant ? `<p class="text-xs text-[#7F7973]">Sous-total ${formatPrice(o.sousTotal ?? (o.total + o.remise.montant))} &bull; remise fidélité −${formatPrice(o.remise.montant)} (−${o.remise.pct} %, ${o.remise.points} pts)</p>` : ""}
         ${o.remiseAnnulee ? `<p class="text-xs text-[#7F7973]">Remise fidélité annulée (−${o.remiseAnnulee.pct} %, ${o.remiseAnnulee.points} pts rendus au client).</p>` : ""}
         ${o.prixAjuste ? `<p class="text-xs text-[#7F7973]">Prix ajusté${fmtTs(o.prixAjuste.le) ? ` le ${esc(fmtTs(o.prixAjuste.le))}` : ""} : ${formatPrice(o.prixAjuste.ancien)} → ${formatPrice(o.total)}${o.prixAjuste.motif ? ` &bull; ${esc(o.prixAjuste.motif)}` : ""}</p>` : ""}
+        ${modificationsHtml(o)}
         ${state.priceEdit?.id === o.id ? priceEditor(o) : ""}
         ${o.notes ? `<div class="bg-[#FDFBF7] p-3 border border-[#2C2A29]/10 text-xs text-[#7F7973]"><strong class="text-[#2C2A29]">Note atelier :</strong> ${esc(o.notes)}</div>` : ""}
         ${cancelledByClient ? `<p class="text-xs bg-red-50 border border-red-200 text-red-800 p-3">Annulée par le client${fmtTs(o.annuleeLe) ? ` le ${esc(fmtTs(o.annuleeLe))}` : ""}.</p>` : ""}
@@ -397,6 +426,7 @@ function renderByOrder() {
                 ${ORDER_STATUTS.map((s) => `<option ${s === statut ? "selected" : ""}>${s}</option>`).join("")}
               </select>
             </label>
+            <button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">Modifier la commande</button>
             ${state.priceEdit?.id === o.id ? "" : `<button type="button" data-action="price-edit" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">Modifier le prix</button>`}
             <button type="button" data-action="order-delete" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] text-red-700 underline">Supprimer</button>
           </div>
@@ -648,6 +678,456 @@ function renderByDay() {
       </article>`;
   }).join("");
 }
+
+// ---------- Modification d'une commande (quantités, prix, dates, articles) ----------
+// Possible à tout moment, même après coup : ex. 2 fournées de cookies acceptées, plus assez de beurre → 1.
+// Calculs : js/order-edit.js. Le total, la remise fidélité (même %) et donc les points suivent.
+const accountKey = (o) => o.userId || `email:${String(o.userEmail || "").toLowerCase()}`;
+let focusBeforeEdit = null;
+
+/** Historique des modifications d'une commande (admin). */
+function modificationsHtml(o) {
+  const mods = Array.isArray(o.modifications) ? o.modifications : [];
+  if (!mods.length) return "";
+  return `
+    <details class="text-xs border border-[#2C2A29]/10 bg-[#FDFBF7] p-3" ${mods.length === 1 ? "open" : ""}>
+      <summary class="cursor-pointer text-[#7F7973]">Commande modifiée ${mods.length} fois &mdash; dernière le ${esc(new Date(mods.at(-1).le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))}</summary>
+      <ul class="mt-2 space-y-2">
+        ${mods.slice().reverse().map((m) => `
+          <li class="border-l-2 border-[#2C2A29]/20 pl-3">
+            <span class="text-[#7F7973]">${esc(new Date(m.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }))} &bull; ${formatPrice(m.ancienTotal)} → ${formatPrice(m.nouveauTotal)}${m.motif ? ` &bull; « ${esc(m.motif)} »` : ""}</span>
+            <ul class="list-disc pl-4">${(m.changes || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+          </li>`).join("")}
+      </ul>
+    </details>`;
+}
+
+function openEditModal(id) {
+  const o = state.orders.find((x) => x.id === id);
+  if (!o) return;
+  if ($("edit-modal").classList.contains("hidden")) focusBeforeEdit = document.activeElement;
+  state.edit = draftFromOrder(o);
+  $("edit-modal").classList.remove("hidden");
+  renderEditModal();
+  $("edit-modal-body").querySelector("[data-action='edit-field'][data-field='quantity']")?.focus();
+}
+
+function closeEditModal() {
+  state.edit = null;
+  $("edit-modal").classList.add("hidden");
+  $("edit-modal-body").innerHTML = "";
+  focusBeforeEdit?.focus?.();
+  focusBeforeEdit = null;
+}
+
+const editLine = (kind, idx) => (kind === "ajout" ? state.edit?.ajouts[idx] : state.edit?.lignes[idx]);
+
+/** Reporte un champ saisi dans le brouillon (quantité, prix, date, pâtisserie ou parfum ajoutés). */
+function applyEditField(el) {
+  const l = editLine(el.dataset.kind, Number(el.dataset.idx));
+  if (!l) return;
+  const f = el.dataset.field;
+  if (f === "quantity") l.quantity = el.value === "" ? "" : Math.max(0, Math.min(MAX_QTY, Math.floor(Number(el.value) || 0)));
+  else if (f === "prix") l.prix = el.value.replace(",", ".");
+  else if (f === "dateRetrait") l.dateRetrait = el.value;
+  else if (f === "id") {
+    const p = state.products.find((x) => x.id === el.value);
+    const pf = p ? productParfums(p) : [];
+    const first = pf.find((x) => x.dispo) || pf[0];
+    Object.assign(l, {
+      id: p?.id || "", nom: p?.nom || "", parfum: first?.nom || "",
+      prix: p ? String(first ? first.prix : Number(p.prix) || 0) : "",
+      prepLeadDays: p ? prepDays(p) : null,
+      precommande: p ? isPreorder(p) : false
+    });
+  } else if (f === "parfum") {
+    const p = state.products.find((x) => x.id === l.id);
+    const pf = p ? findParfum(p, el.value) : null;
+    l.parfum = pf?.nom || "";
+    if (pf) l.prix = String(pf.prix);
+  }
+}
+
+function renderEditModal() {
+  const d = state.edit;
+  const o = d && state.orders.find((x) => x.id === d.id);
+  if (!o) { if (d) toast("Commande introuvable (supprimée ?)"); return closeEditModal(); }
+  const statut = statutOf(o);
+  const changed = JSON.stringify(o.articles || []) !== d.empreinte;
+  const inp = "px-2 py-1.5 text-sm border border-[#2C2A29]/30 bg-white focus:outline-none focus:border-[#2C2A29]";
+  const stepBtn = (kind, i, step, label) =>
+    `<button type="button" data-action="edit-step" data-kind="${kind}" data-idx="${i}" data-step="${step}" class="w-8 h-8 border border-[#2C2A29]/30 hover:border-[#2C2A29] text-base leading-none" aria-label="${label}">${step > 0 ? "+" : "&minus;"}</button>`;
+  const qtyCtl = (kind, i, q, label) => `
+    <div class="flex items-center gap-1">
+      ${stepBtn(kind, i, -1, `Une de moins : ${esc(label)}`)}
+      <input type="number" min="0" max="${MAX_QTY}" step="1" inputmode="numeric" value="${esc(q)}" data-action="edit-field" data-kind="${kind}" data-idx="${i}" data-field="quantity" class="${inp} w-14 text-center" aria-label="Quantité : ${esc(label)}" />
+      ${stepBtn(kind, i, 1, `Une de plus : ${esc(label)}`)}
+    </div>`;
+
+  const lignes = d.lignes.map((l, i) => {
+    const a = o.articles?.[l.orig];
+    if (!a) return "";
+    const label = articleLabel(a);
+    const removed = Number(l.quantity) === 0;
+    const q0 = Number(a.quantity) || 1;
+    return `
+      <li class="p-3 space-y-2 ${removed ? "bg-red-50/60" : ""}">
+        <div class="flex flex-wrap items-baseline justify-between gap-2">
+          <span class="text-sm ${removed ? "line-through text-[#7F7973]" : ""}">${esc(label)}${a.remis ? ` <span class="text-[10px] uppercase tracking-[0.12em] bg-emerald-50 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 ml-1">Déjà remis</span>` : ""}${a.precommande ? ` <span class="text-[10px] uppercase tracking-[0.12em] border border-[#2C2A29]/30 px-1.5 py-0.5 ml-1">Précommande</span>` : ""}</span>
+          <span class="text-[11px] text-[#7F7973]">Commandé : ${q0} &times; ${formatPrice(a.prix)}</span>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Quantité</span>${qtyCtl("ligne", i, l.quantity, label)}</div>
+          <label><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Prix unitaire (€)</span>
+            <input type="number" min="0" step="0.01" value="${esc(l.prix)}" data-action="edit-field" data-kind="ligne" data-idx="${i}" data-field="prix" class="${inp} w-24" /></label>
+          <label><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Retrait</span>
+            <input type="date" value="${esc(l.dateRetrait)}" data-action="edit-field" data-kind="ligne" data-idx="${i}" data-field="dateRetrait" class="${inp}" /></label>
+          <button type="button" data-action="edit-remove" data-kind="ligne" data-idx="${i}" class="ml-auto text-[10px] uppercase tracking-[0.15em] underline ${removed ? "" : "text-red-700"}">${removed ? "Remettre" : "Retirer"}</button>
+        </div>
+      </li>`;
+  }).join("");
+
+  const products = [...state.products].sort((a, b) => String(a.nom).localeCompare(String(b.nom), "fr"));
+  const ajouts = d.ajouts.map((x, i) => {
+    const p = state.products.find((y) => y.id === x.id);
+    const pf = p ? productParfums(p) : [];
+    const warn = p && !isOrderable(p) ? `<p class="text-[11px] text-amber-800">Attention : « ${esc(p.nom)} » est ${esc(normalizeStatut(p.statut).toLowerCase())} en boutique.</p>` : "";
+    return `
+      <li class="p-3 space-y-2 bg-emerald-50/40">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="flex-1 min-w-[12rem]"><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Pâtisserie ajoutée</span>
+            <select data-action="edit-field" data-kind="ajout" data-idx="${i}" data-field="id" class="${inp} w-full">
+              <option value="">Choisir…</option>
+              ${products.map((p) => `<option value="${esc(p.id)}" ${p.id === x.id ? "selected" : ""}>${esc(p.nom)}${isDraft(p) ? " (brouillon)" : ""}</option>`).join("")}
+            </select></label>
+          ${pf.length ? `<label><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Parfum</span>
+            <select data-action="edit-field" data-kind="ajout" data-idx="${i}" data-field="parfum" class="${inp}">
+              ${pf.map((y) => `<option value="${esc(y.nom)}" ${parfumKey(y.nom) === parfumKey(x.parfum) ? "selected" : ""}>${esc(y.nom)} — ${formatPrice(y.prix)}${y.dispo ? "" : " (épuisé)"}</option>`).join("")}
+            </select></label>` : ""}
+          <button type="button" data-action="edit-remove" data-kind="ajout" data-idx="${i}" class="text-[10px] uppercase tracking-[0.15em] underline text-red-700">Enlever</button>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Quantité</span>${qtyCtl("ajout", i, x.quantity, x.nom || "article ajouté")}</div>
+          <label><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Prix unitaire (€)</span>
+            <input type="number" min="0" step="0.01" value="${esc(x.prix)}" data-action="edit-field" data-kind="ajout" data-idx="${i}" data-field="prix" class="${inp} w-24" /></label>
+          <label><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Retrait</span>
+            <input type="date" value="${esc(x.dateRetrait)}" data-action="edit-field" data-kind="ajout" data-idx="${i}" data-field="dateRetrait" class="${inp}" /></label>
+        </div>
+        ${warn}
+      </li>`;
+  }).join("");
+
+  const apres = ["Prête", "Retrait partiel", "Retirée"].includes(statut);
+  const vide = ["Refusée", "Annulée"].includes(statut);
+  $("edit-modal-body").innerHTML = `
+    <div class="space-y-1">
+      <h3 id="edit-modal-title" class="font-serif text-2xl">Modifier la commande #${esc(shortId(o))}</h3>
+      <p class="text-sm text-[#7F7973]">${esc(o.userEmail || "Client")} &bull; <span class="inline-block text-[11px] px-2 py-0.5 border ${STATUT_STYLE[statut] || ""}">${esc(statut)}</span></p>
+    </div>
+    ${changed ? `<div class="text-xs bg-amber-50 border border-amber-200 text-amber-900 p-3 flex flex-wrap items-center justify-between gap-2"><span>La commande a changé entre-temps (autre onglet, retrait…).</span><button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="underline uppercase tracking-[0.12em] text-[10px]">Repartir de la version actuelle</button></div>` : ""}
+    ${apres ? `<p class="text-xs bg-white border border-[#2C2A29]/15 p-3 text-[#7F7973]">Commande déjà « ${esc(statut)} » : la modification après coup reste possible (ex. un article non fourni). Un article ajouté et pas encore remis repasse la commande en retrait partiel.</p>` : ""}
+    ${vide ? `<p class="text-xs bg-red-50 border border-red-200 text-red-800 p-3">Commande « ${esc(statut)} » : elle ne compte ni dans le planning ni dans la fidélité, même modifiée.</p>` : ""}
+    <ul class="border border-[#2C2A29]/15 bg-white divide-y divide-[#2C2A29]/10">${lignes}${ajouts}</ul>
+    <button type="button" data-action="edit-add" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">+ Ajouter un article</button>
+    <label class="block"><span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">Motif (affiché au client, facultatif)</span>
+      <input type="text" maxlength="300" value="${esc(d.motif)}" data-action="edit-motif" placeholder="Ex : plus assez de beurre pour la 2e fournée" class="${inp} w-full" /></label>
+    ${o.remise ? `<label class="flex items-start gap-2 text-xs"><input type="checkbox" data-action="edit-remise" ${d.garderRemise ? "" : "checked"} class="mt-0.5 accent-[#2C2A29]" /> <span>Annuler la remise fidélité et rendre les ${esc(o.remise.points)} pts au client <span class="block text-[#7F7973]">Sinon, la remise de −${esc(o.remise.pct)} % est recalculée sur le nouveau sous-total.</span></span></label>` : ""}
+    <div id="edit-summary" aria-live="polite"></div>
+    <div class="flex flex-col-reverse sm:flex-row gap-3">
+      <button type="button" data-action="edit-cancel" class="flex-1 px-4 py-3 border border-[#2C2A29] text-xs uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Annuler</button>
+      <button type="button" id="edit-save-btn" data-action="edit-save" class="flex-1 px-4 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Enregistrer la modification</button>
+    </div>`;
+  renderEditSummary();
+}
+
+/** Récapitulatif (changements, nouveau total, points) : mis à jour à chaque frappe. */
+function renderEditSummary() {
+  const d = state.edit;
+  const o = d && state.orders.find((x) => x.id === d.id);
+  const box = $("edit-summary");
+  if (!o || !box) return;
+  const error = validateDraft(o, d);
+  const arts = editedArticles(o, d);
+  const t = editedTotals(o, d, arts);
+  const changes = describeChanges(o, d);
+  if (o.remise && !d.garderRemise) changes.push(`Remise fidélité annulée (${o.remise.points} pts rendus)`);
+  const pts0 = pointsFor(o.total), pts1 = pointsFor(t.total);
+  box.innerHTML = `
+    <div class="border border-[#2C2A29]/15 bg-white p-4 space-y-2 text-xs">
+      ${changes.length ? `<ul class="list-disc pl-4 space-y-0.5">${changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : `<p class="text-[#7F7973]">Aucun changement pour l'instant.</p>`}
+      <div class="border-t border-[#2C2A29]/10 pt-2 space-y-0.5">
+        <p>Sous-total : ${formatPrice(t.sousTotal)}${t.remiseActive ? ` &bull; remise fidélité −${formatPrice(t.montantRemise)} (−${esc(o.remise.pct)} %)` : ""}</p>
+        <p class="text-sm"><strong>Total : ${formatPrice(o.total)} → ${formatPrice(t.total)}</strong>${t.total !== round2(o.total) ? ` <span class="text-[#7F7973]">(${t.total > o.total ? "+" : "−"}${formatPrice(Math.abs(t.total - o.total))})</span>` : ""}</p>
+        ${state.loyalty.actif && pts0 !== pts1 ? `<p class="text-[#7F7973]">Points de fidélité rapportés : ${pts0} → ${pts1}</p>` : ""}
+        ${o.prixAjuste ? `<p class="text-amber-800">Le prix ajusté à la main (${formatPrice(o.total)}) sera remplacé par le total recalculé : utilisez ensuite « Modifier le prix » si besoin.</p>` : ""}
+      </div>
+      ${congesWarning(arts)}
+      ${error ? `<p class="text-red-700">${esc(error)}</p>` : ""}
+    </div>`;
+  const btn = $("edit-save-btn");
+  if (btn) btn.disabled = Boolean(error) || !changes.length;
+}
+
+/** Articles à retirer pendant des congés (avertissement, non bloquant : l'atelier reste maître). */
+function congesWarning(arts) {
+  const hits = arts.filter((a) => !a.remis && closureOn(a.dateRetrait, state.conges));
+  if (!hits.length) return "";
+  return `<p class="text-amber-800">Attention, retrait pendant vos congés : ${hits.map((a) => `${esc(articleLabel(a))} le ${esc(formatDateFR(a.dateRetrait, false))}`).join(", ")}.</p>`;
+}
+
+function saveEdit() {
+  const d = state.edit;
+  const o = d && state.orders.find((x) => x.id === d.id);
+  if (!o) return;
+  if (JSON.stringify(o.articles || []) !== d.empreinte) {
+    toast("La commande a changé entre-temps : repartez de la version actuelle");
+    return renderEditModal();
+  }
+  const r = buildOrderUpdate(o, d);
+  if (r.error) return toast(r.error);
+  if (!r.upd) return closeEditModal();
+  const upd = { ...r.upd, modifieeLe: serverTimestamp() };
+  if (upd.prixAjuste === null) upd.prixAjuste = deleteField();
+  if (upd.statut && STEP_FIELD[upd.statut]) upd[STEP_FIELD[upd.statut]] = serverTimestamp();
+  const id = o.id;
+  closeEditModal();
+  run(() => updateDoc(doc(db, "commandes", id), upd),
+    `Commande modifiée : ${formatPrice(r.totals.total)}`, "Erreur lors de la modification de la commande");
+}
+
+// =============================================================
+// CLIENTS : comptes, fidélité, commandes
+// =============================================================
+function initClientsControls() {
+  $("clients-sort").innerHTML = Object.entries(ACCOUNT_SORTS).map(([k, v]) => `<option value="${k}">Tri : ${esc(v.label)}</option>`).join("");
+  $("clients-sort").value = state.clientsSort;
+  $("clients-sort").dataset.action = "clients-sort";
+}
+initClientsControls();
+
+const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "—");
+
+function renderClients() {
+  const accounts = buildAccounts(state.orders, state.clients, state.loyalty);
+  $("clients-count").textContent = accounts.length ? `(${accounts.length})` : "";
+  $("clients-count").classList.toggle("hidden", !accounts.length);
+
+  const sel = state.clientSel && accounts.find((a) => a.uid === state.clientSel);
+  $("clients-detail").classList.toggle("hidden", !sel);
+  $("clients-detail").innerHTML = sel ? clientDetailHtml(sel) : "";
+
+  const list = filterAccounts(accounts, state.clientsSearch, state.clientsSort);
+  const loyaltyOn = state.loyalty.actif;
+  if (!accounts.length) {
+    $("clients-list").innerHTML = `<p class="text-xs text-[#7F7973]">Aucun compte pour le moment.</p>`;
+    return;
+  }
+  $("clients-list").innerHTML = !list.length ? `<p class="text-xs text-[#7F7973]">Aucun compte ne correspond à la recherche.</p>` : `
+    <div class="overflow-x-auto border border-[#2C2A29]/15 bg-white">
+      <table class="w-full text-xs">
+        <thead class="text-[10px] uppercase tracking-[0.15em] text-[#7F7973] border-b border-[#2C2A29]/15">
+          <tr><th class="text-left p-3">Client</th><th class="text-right p-3">Commandes</th><th class="text-right p-3">Dépensé</th><th class="text-right p-3">Fidélité</th><th class="text-left p-3">Dernière commande</th><th class="p-3"></th></tr>
+        </thead>
+        <tbody class="divide-y divide-[#2C2A29]/10">
+          ${list.map((a) => `
+            <tr class="${a.uid === state.clientSel ? "bg-[#FDFBF7]" : ""}">
+              <td class="p-3"><span class="font-medium">${esc(a.email || "(e-mail inconnu)")}</span>${a.nom ? `<span class="block text-[#7F7973]">${esc(a.nom)}</span>` : ""}</td>
+              <td class="p-3 text-right">${a.nbCommandes}${a.nbEnCours ? `<span class="block text-[#7F7973]">${a.nbEnCours} en cours</span>` : ""}</td>
+              <td class="p-3 text-right">${formatPrice(a.depense)}</td>
+              <td class="p-3 text-right"><strong>${a.fidelite.solde} pt${a.fidelite.solde > 1 ? "s" : ""}</strong>${a.fidelite.enAttente ? `<span class="block text-[#7F7973]">+${a.fidelite.enAttente} à venir</span>` : ""}${loyaltyOn ? "" : `<span class="block text-[#7F7973]">programme inactif</span>`}</td>
+              <td class="p-3">${a.derniereCommande ? esc(fmtDate(a.derniereCommande)) : `<span class="text-[#7F7973]">Aucune</span>`}</td>
+              <td class="p-3 text-right"><button type="button" data-action="client-open" data-id="${esc(a.uid)}" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors whitespace-nowrap">Voir</button></td>
+            </tr>`).join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function clientDetailHtml(a) {
+  const f = a.fidelite;
+  const cfg = state.loyalty;
+  const next = cfg.paliers.find((p) => p.points > f.solde);
+  const dispo = cfg.paliers.filter((p) => p.points <= f.solde);
+  const favs = a.favoris.map((id) => state.products.find((p) => p.id === id)?.nom).filter(Boolean);
+  const ledger = loyaltyLedger(a.orders);
+  const placed = (o) => (o.createdAt?.toDate ? o.createdAt.toDate().toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "À l'instant");
+
+  return `
+    <section class="border border-[#2C2A29] bg-white p-5 sm:p-6 space-y-6" aria-labelledby="client-detail-title">
+      <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A29]/10 pb-4">
+        <div>
+          <span class="text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">Compte client</span>
+          <h3 id="client-detail-title" class="font-serif text-2xl break-all">${esc(a.email || "(e-mail inconnu)")}</h3>
+          <p class="text-xs text-[#7F7973] mt-1">${[a.nom && esc(a.nom), a.inscritLe && `Inscrit le ${esc(fmtDate(a.inscritLe))}`, a.derniereVisite && `dernière visite le ${esc(fmtDate(a.derniereVisite))}`].filter(Boolean).join(" &bull; ") || "Profil non renseigné (pas de visite depuis la mise en place des profils)"}</p>
+          ${favs.length ? `<p class="text-xs text-[#7F7973] mt-1">♥ Favoris : ${favs.map(esc).join(", ")}</p>` : ""}
+        </div>
+        <button type="button" data-action="client-close" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Fermer</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div class="border border-[#2C2A29]/15 p-4"><p class="text-[10px] uppercase tracking-[0.18em] text-[#7F7973]">Points</p><p class="font-serif text-3xl">${f.solde}</p>${f.enAttente ? `<p class="text-[11px] text-[#7F7973]">+${f.enAttente} à venir</p>` : ""}</div>
+        <div class="border border-[#2C2A29]/15 p-4"><p class="text-[10px] uppercase tracking-[0.18em] text-[#7F7973]">Récompense</p><p class="text-sm mt-1">${dispo.length ? `Peut utiliser −${dispo.at(-1).remisePct} % (${dispo.at(-1).points} pts)` : next ? `Encore ${next.points - f.solde} pts pour −${next.remisePct} %` : "—"}</p></div>
+        <div class="border border-[#2C2A29]/15 p-4"><p class="text-[10px] uppercase tracking-[0.18em] text-[#7F7973]">Expiration</p><p class="text-sm mt-1">${f.prochaineExpiration ? `${f.prochaineExpiration.points} pts le ${esc(f.prochaineExpiration.date.toLocaleDateString("fr-FR"))}` : "Aucune"}</p></div>
+        <div class="border border-[#2C2A29]/15 p-4"><p class="text-[10px] uppercase tracking-[0.18em] text-[#7F7973]">Dépensé</p><p class="font-serif text-3xl">${formatPrice(a.depense)}</p><p class="text-[11px] text-[#7F7973]">${a.nbCommandes} commande${a.nbCommandes > 1 ? "s" : ""}</p></div>
+      </div>
+      ${cfg.actif ? "" : `<p class="text-xs text-amber-800">Le programme de fidélité est désactivé (Paramètres) : les points sont calculés mais le client ne les voit pas.</p>`}
+
+      ${ledger.length ? `
+      <div class="space-y-2">
+        <h4 class="text-[11px] uppercase tracking-[0.18em]">Mouvements de points</h4>
+        <div class="overflow-x-auto"><table class="w-full text-xs">
+          <thead class="text-[10px] uppercase tracking-[0.15em] text-[#7F7973] border-b border-[#2C2A29]/15"><tr><th class="text-left py-2 pr-3">Date</th><th class="text-left py-2 pr-3">Commande</th><th class="text-right py-2 pr-3">Total</th><th class="text-right py-2 pr-3">Gagnés</th><th class="text-right py-2 pr-3">Utilisés</th><th class="text-left py-2">État</th></tr></thead>
+          <tbody class="divide-y divide-[#2C2A29]/10">
+            ${ledger.map((l) => `<tr>
+              <td class="py-2 pr-3 whitespace-nowrap">${esc(placed(l.order))}</td>
+              <td class="py-2 pr-3">#${esc(shortId(l.order))}</td>
+              <td class="py-2 pr-3 text-right">${formatPrice(l.order.total)}</td>
+              <td class="py-2 pr-3 text-right ${l.gagnes ? "text-emerald-800" : "text-[#7F7973]"}">${l.gagnes ? `+${l.gagnes}` : "0"}</td>
+              <td class="py-2 pr-3 text-right ${l.utilises ? "text-red-700" : "text-[#7F7973]"}">${l.utilises ? `−${l.utilises}` : (l.rendus ? `0 <span class="text-[#7F7973]">(${l.rendus} rendus)</span>` : "0")}</td>
+              <td class="py-2 text-[#7F7973]">${esc(l.etat)}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table></div>
+      </div>` : ""}
+
+      <div class="space-y-3">
+        <h4 class="text-[11px] uppercase tracking-[0.18em]">Commandes</h4>
+        ${a.orders.length ? a.orders.map((o) => {
+          const st = statutOf(o);
+          return `
+          <div class="border border-[#2C2A29]/15 p-4 space-y-2">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+              <span class="text-sm font-medium">#${esc(shortId(o))} <span class="text-[11px] text-[#7F7973] font-normal">passée le ${esc(placed(o))}</span></span>
+              <span class="flex items-center gap-3"><span class="inline-block text-[11px] px-2 py-0.5 border ${STATUT_STYLE[st] || ""}">${esc(st)}</span><span class="font-serif text-lg">${formatPrice(o.total)}</span></span>
+            </div>
+            <ul class="text-xs space-y-0.5">${orderArticles(o).map((x) => `<li class="${x.remis ? "opacity-60" : ""}">${x.quantity} &times; ${esc(articleLabel(x))} <span class="text-[#7F7973]">&mdash; ${esc(formatDateFR(x.date, false))}${x.remis ? " (remis)" : ""}</span></li>`).join("")}</ul>
+            ${o.remise?.montant ? `<p class="text-[11px] text-[#7F7973]">Remise fidélité −${formatPrice(o.remise.montant)} (${o.remise.points} pts)</p>` : ""}
+            ${Array.isArray(o.modifications) && o.modifications.length ? `<p class="text-[11px] text-[#7F7973]">Modifiée ${o.modifications.length} fois par l'atelier.</p>` : ""}
+            <div class="flex flex-wrap gap-4 pt-1">
+              <button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">Modifier la commande</button>
+              <button type="button" data-action="order-goto" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline text-[#7F7973]">Voir dans les commandes</button>
+            </div>
+          </div>`;
+        }).join("") : `<p class="text-xs text-[#7F7973]">Aucune commande.</p>`}
+      </div>
+    </section>`;
+}
+
+// =============================================================
+// CONGÉS : périodes de fermeture (parametres/conges, public) — règles dans js/conges.js
+// =============================================================
+const congesCal = { offset: 0, pick: null }; // offset en mois ; pick = 1er jour cliqué en attente du 2e
+
+const writeConges = (periodes) =>
+  setDoc(doc(db, "parametres", "conges"), {
+    periodes: periodes.map(({ id, debut, fin, motif, bloquerCommandes }) => ({ id, debut, fin, motif, bloquerCommandes })),
+    updatedAt: serverTimestamp()
+  });
+
+/** Commandes en cours dont un article (pas encore remis) est à retirer pendant des congés. */
+function congesConflicts() {
+  const out = [];
+  for (const o of state.orders.filter(isOpen)) {
+    const arts = orderArticles(o).filter((a) => !a.remis && closureOn(a.date, state.conges));
+    if (arts.length) out.push({ o, arts });
+  }
+  return out;
+}
+
+function renderConges() {
+  if (!$("conges-list")) return;
+  const today = todayISO();
+  const list = state.conges;
+  const block = orderBlock(list, today);
+  const live = list.filter((p) => p.fin >= today);
+  $("conges-badge").textContent = block ? "fermé" : live.length;
+  $("conges-badge").classList.toggle("hidden", !live.length);
+
+  // Liste des périodes
+  $("conges-list").innerHTML = list.length ? list.slice().reverse().map((p) => {
+    const passee = p.fin < today, enCours = p.debut <= today && today <= p.fin;
+    return `
+      <div class="border ${enCours ? "border-amber-400 bg-amber-50/60" : "border-[#2C2A29]/15 bg-white"} p-4 flex flex-wrap items-center justify-between gap-3 ${passee ? "opacity-50" : ""}">
+        <div>
+          <p class="text-sm font-medium first-letter:uppercase">${esc(periodLabel(p))} <span class="text-xs text-[#7F7973] font-normal">(${periodDays(p)} jour${periodDays(p) > 1 ? "s" : ""})</span></p>
+          <p class="text-xs text-[#7F7973]">${p.motif ? `${esc(p.motif)} &bull; ` : ""}${enCours ? "<strong class='text-amber-800'>En cours</strong> &bull; " : passee ? "Passée &bull; " : ""}${p.bloquerCommandes ? "Retraits et commandes fermés" : "Retraits fermés, commandes ouvertes"}</p>
+        </div>
+        <div class="flex items-center gap-4">
+          ${passee ? "" : `<button type="button" data-action="conges-toggle" data-id="${esc(p.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">${p.bloquerCommandes ? "Rouvrir les commandes" : "Fermer les commandes"}</button>`}
+          <button type="button" data-action="conges-delete" data-id="${esc(p.id)}" class="text-[10px] uppercase tracking-[0.15em] text-red-700 underline">Supprimer</button>
+        </div>
+      </div>`;
+  }).join("") : `<p class="text-xs text-[#7F7973]">Aucune période de congés.</p>`;
+
+  // Commandes déjà passées qui tombent pendant des congés
+  const conflicts = congesConflicts();
+  $("conges-conflicts").innerHTML = conflicts.length ? `
+    <div class="border border-red-200 bg-red-50 p-5 space-y-3">
+      <p class="text-sm text-red-800"><strong>${conflicts.length} commande${conflicts.length > 1 ? "s" : ""} en cours ${conflicts.length > 1 ? "ont" : "a"} un retrait pendant vos congés</strong> (passée${conflicts.length > 1 ? "s" : ""} avant la fermeture). Modifiez la date ou prévenez le client.</p>
+      <ul class="text-xs space-y-2">${conflicts.map(({ o, arts }) => `
+        <li class="flex flex-wrap items-baseline justify-between gap-2 bg-white border border-red-100 p-3">
+          <span>#${esc(shortId(o))} &bull; ${esc(o.userEmail || "Client")} &bull; ${arts.map((a) => `${a.quantity} &times; ${esc(articleLabel(a))} le ${esc(formatDateFR(a.date, false))}`).join(", ")}</span>
+          <button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">Modifier la commande</button>
+        </li>`).join("")}</ul>
+    </div>` : "";
+
+  // Calendrier : 3 mois à partir du mois courant (+ décalage)
+  const pickups = new Map();
+  for (const o of state.orders.filter(isOpen)) for (const a of orderArticles(o)) if (!a.remis && a.date) pickups.set(a.date, (pickups.get(a.date) || 0) + Number(a.quantity || 0));
+  const start = new Date();
+  start.setDate(1);
+  start.setMonth(start.getMonth() + congesCal.offset);
+  const months = [0, 1, 2].map((i) => new Date(start.getFullYear(), start.getMonth() + i, 1));
+  const p2 = (n) => String(n).padStart(2, "0");
+  const fmtM = (d) => d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  $("conges-cal-title").textContent = `${fmtM(months[0])} — ${fmtM(months[2])}`;
+  const debutSel = $("conges-debut").value, finSel = $("conges-fin").value;
+  $("conges-calendar").innerHTML = months.map((m) => {
+    const y = m.getFullYear(), mo = m.getMonth();
+    const nb = new Date(y, mo + 1, 0).getDate();
+    const lead = (m.getDay() + 6) % 7; // lundi en premier
+    const cells = Array.from({ length: lead }, () => `<span></span>`);
+    for (let d = 1; d <= nb; d++) {
+      const iso = `${y}-${p2(mo + 1)}-${p2(d)}`;
+      const ferme = closureOn(iso, list);
+      const n = pickups.get(iso) || 0;
+      const sel = debutSel && iso >= debutSel && iso <= (finSel || debutSel);
+      const cls = [
+        "relative h-8 text-xs border",
+        ferme ? (ferme.bloquerCommandes ? "bg-red-200 border-red-300" : "bg-amber-100 border-amber-300") : "border-transparent hover:border-[#2C2A29]/40",
+        sel ? "ring-2 ring-[#2C2A29]" : "",
+        iso === today ? "font-semibold underline" : "",
+        iso < today ? "text-[#7F7973]/60" : ""
+      ].join(" ");
+      const title = [ferme ? `Fermé${ferme.motif ? ` : ${ferme.motif}` : ""}` : "", n ? `${n} article${n > 1 ? "s" : ""} à retirer` : ""].filter(Boolean).join(" — ");
+      cells.push(`<button type="button" data-action="conges-day" data-date="${iso}" class="${cls}" ${title ? `title="${esc(title)}"` : ""} aria-label="${esc(formatDateFR(iso))}${title ? ` : ${esc(title)}` : ""}">${d}${n ? `<span class="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${ferme ? "bg-red-700" : "bg-[#2C2A29]"}"></span>` : ""}</button>`);
+    }
+    return `
+      <div>
+        <p class="text-xs uppercase tracking-[0.15em] mb-2 capitalize">${esc(m.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }))}</p>
+        <div class="grid grid-cols-7 gap-0.5 text-center text-[10px] text-[#7F7973] mb-1">${["L", "M", "M", "J", "V", "S", "D"].map((j) => `<span>${j}</span>`).join("")}</div>
+        <div class="grid grid-cols-7 gap-0.5 text-center">${cells.join("")}</div>
+      </div>`;
+  }).join("");
+}
+
+$("conges-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const debut = $("conges-debut").value, fin = $("conges-fin").value || debut;
+  if (!debut) return toast("Choisissez la date de début");
+  if (fin < debut) return toast("La fin doit être après le début");
+  const chevauche = state.conges.find((p) => p.debut <= fin && debut <= p.fin);
+  if (chevauche && !confirm(`Cette période chevauche les congés ${periodLabel(chevauche)}. Ajouter quand même ?`)) return;
+  const p = { id: `${debut}_${Date.now().toString(36)}`, debut, fin, motif: $("conges-motif").value.trim().slice(0, 120), bloquerCommandes: $("conges-bloquer").checked };
+  run(async () => {
+    await writeConges(normalizeConges({ periodes: [...state.conges, p] }));
+    $("conges-form").reset();
+    $("conges-bloquer").checked = true;
+    congesCal.pick = null;
+    renderConges();
+  }, `Congés ajoutés : ${periodLabel(p)}`, "Erreur lors de l'enregistrement des congés");
+});
+["conges-debut", "conges-fin"].forEach((id) => $(id).addEventListener("change", () => renderConges()));
 
 // =============================================================
 // PÂTISSERIES
@@ -1674,6 +2154,60 @@ document.addEventListener("click", (e) => {
     if (confirm(`Supprimer la catégorie « ${catName(c)} » ?${extra}`)) {
       run(() => deleteDoc(doc(db, "categories", id)), "Catégorie supprimée", "Erreur suppression catégorie");
     }
+  } else if (action === "order-edit") {
+    openEditModal(id);
+  } else if (action === "edit-cancel") {
+    closeEditModal();
+  } else if (action === "edit-save") {
+    saveEdit();
+  } else if (action === "edit-step" && state.edit) {
+    const l = editLine(el.dataset.kind, Number(el.dataset.idx));
+    if (l) l.quantity = Math.max(0, Math.min(MAX_QTY, (Number(l.quantity) || 0) + Number(el.dataset.step)));
+    renderEditModal();
+    $("edit-modal-body").querySelector(`[data-action='edit-step'][data-kind='${el.dataset.kind}'][data-idx='${el.dataset.idx}'][data-step='${el.dataset.step}']`)?.focus();
+  } else if (action === "edit-remove" && state.edit) {
+    const l = editLine(el.dataset.kind, Number(el.dataset.idx));
+    if (el.dataset.kind === "ajout") state.edit.ajouts.splice(Number(el.dataset.idx), 1);
+    else if (l) l.quantity = Number(l.quantity) > 0 ? 0 : (Number(state.orders.find((x) => x.id === state.edit.id)?.articles?.[l.orig]?.quantity) || 1);
+    renderEditModal();
+  } else if (action === "edit-add" && state.edit) {
+    const o = state.orders.find((x) => x.id === state.edit.id);
+    state.edit.ajouts.push({ id: "", nom: "", parfum: "", prix: "", quantity: 1, dateRetrait: o?.dateRetrait || todayISO() });
+    renderEditModal();
+    $("edit-modal-body").querySelector(`[data-action='edit-field'][data-kind='ajout'][data-idx='${state.edit.ajouts.length - 1}'][data-field='id']`)?.focus();
+  } else if (action === "client-open") {
+    state.clientSel = id;
+    showTab("clients");
+    renderClients();
+    $("clients-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (action === "client-close") {
+    state.clientSel = null;
+    renderClients();
+  } else if (action === "order-goto") {
+    state.orderView = "commande";
+    state.orderFilter = "TOUTES";
+    initOrderControls();
+    showTab("commandes");
+    renderOrders();
+    document.getElementById(`order-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  } else if (action === "conges-nav") {
+    congesCal.offset += Number(el.dataset.step);
+    renderConges();
+  } else if (action === "conges-day") {
+    // 1er clic = début, 2e clic = fin (dans l'ordre chronologique)
+    const d = el.dataset.date;
+    if (!congesCal.pick) { congesCal.pick = d; $("conges-debut").value = d; $("conges-fin").value = d; }
+    else { const [a, b] = [congesCal.pick, d].sort(); $("conges-debut").value = a; $("conges-fin").value = b; congesCal.pick = null; }
+    renderConges();
+  } else if (action === "conges-toggle") {
+    const periodes = state.conges.map((p) => (p.id === id ? { ...p, bloquerCommandes: !p.bloquerCommandes } : p));
+    const p = periodes.find((x) => x.id === id);
+    run(() => writeConges(periodes), p?.bloquerCommandes ? "Commandes fermées pendant ces congés" : "Commandes ouvertes pendant ces congés");
+  } else if (action === "conges-delete") {
+    const p = state.conges.find((x) => x.id === id);
+    if (p && confirm(`Supprimer les congés ${periodLabel(p)} ?`)) {
+      run(() => writeConges(state.conges.filter((x) => x.id !== id)), "Période supprimée", "Erreur lors de la suppression");
+    }
   } else if (action === "order-set") {
     setOrderStatus(id, el.dataset.statut);
   } else if (action === "pickup-cancel") {
@@ -1732,6 +2266,15 @@ document.addEventListener("change", (e) => {
     // Total proposé : sans la remise si on l'annule, sinon le total actuel
     if (o) state.priceEdit.total = String(el.checked ? round2(o.sousTotal ?? (o.total + (o.remise?.montant || 0))) : o.total);
     renderOrders();
+  } else if (action === "edit-field" && state.edit) {
+    // Listes et dates : on redessine (parfums proposés, prix) ; les champs texte sont déjà pris à la frappe
+    if (el.tagName === "SELECT" || el.type === "date") { applyEditField(el); renderEditModal(); }
+  } else if (action === "edit-remise" && state.edit) {
+    state.edit.garderRemise = !el.checked;
+    renderEditSummary();
+  } else if (action === "clients-sort") {
+    state.clientsSort = el.value;
+    renderClients();
   } else if (action === "loy-palier") {
     const d = loyaltyDraft()[Number(el.dataset.idx)];
     if (d) d[el.dataset.field] = el.value;
@@ -1752,6 +2295,14 @@ document.addEventListener("change", (e) => {
 document.addEventListener("input", (e) => {
   const el = e.target.closest("[data-action='price-field']");
   if (el && state.priceEdit) state.priceEdit[el.dataset.field] = el.value;
+  // Modification de commande : saisie gardée en mémoire, récapitulatif mis à jour sans redessiner les champs
+  const ef = e.target.closest("[data-action='edit-field'], [data-action='edit-motif']");
+  if (ef && state.edit) {
+    if (ef.dataset.action === "edit-motif") state.edit.motif = ef.value;
+    else if (ef.tagName === "INPUT" && ef.type !== "date") applyEditField(ef);
+    renderEditSummary();
+  }
+  if (e.target.id === "clients-search") { state.clientsSearch = e.target.value; renderClients(); }
 });
 
 // =============================================================
@@ -2007,6 +2558,7 @@ function applySellingPrice() {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("price-modal").classList.contains("hidden")) closePriceModal();
   if (e.key === "Escape" && pickup) closePickupModal();
+  if (e.key === "Escape" && state.edit) closeEditModal();
 });
 
 // =============================================================

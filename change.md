@@ -1,3 +1,38 @@
+## Calendrier des congés
+
+**Onglet « Congés »** : périodes de fermeture. Aucun retrait possible pendant une période ; option « Fermer aussi les commandes » pour bloquer toute commande pendant la période. Bandeau d'information sur la boutique (45 jours avant), commandes déjà passées pendant les congés signalées en admin.
+
+| Fichier | Changement |
+|---|---|
+| `js/conges.js` | **nouveau** : périodes (`normalizeConges`), jour fermé (`closureOn`), première date ouverte (`nextOpenISO`), blocage des commandes (`orderBlock`), libellés |
+| `js/shop-common.js` | écoute `parametres/conges`, `conges` + `onCongesChange`, bandeau `#conges-banner` en tête de chaque page boutique |
+| `js/panier.js` | dates pendant les congés refusées, première date possible après les congés, validation bloquée (message + bouton « Commandes fermées (congés) ») si la période en cours ferme les commandes |
+| `panier.html` | style désactivé du bouton de validation |
+| `js/produit.js` | « retrait possible dès le… » tient compte des congés |
+| `admin.html`, `js/admin.js` | onglet « Congés » : formulaire, calendrier 3 mois (clic début / fin), liste des périodes (rouvrir / fermer les commandes, supprimer), commandes en conflit ; avertissement dans « Modifier la commande » |
+| `firestore.rules` | `parametres/conges` lisible par tous (écriture admin) |
+| `README.md` | section Congés |
+
+## Admin : comptes clients, fidélité, et modification des commandes
+
+**Onglet « Clients »** : liste des comptes avec commandes, dépense, points de fidélité ; fiche d'un compte (profil, favoris, fidélité détaillée, commandes).
+
+**« Modifier la commande »** : quantités, prix unitaires, dates, articles retirés ou ajoutés, à tout moment (même après le retrait). Total, remise fidélité et points recalculés ; historique gardé et montré au client. Ex. : 2 fournées de cookies → 1 faute de beurre.
+
+| Fichier | Changement |
+|---|---|
+| `js/order-edit.js` | **nouveau** : brouillon de modification, articles et totaux recalculés (remise au même %), changements lisibles, validation, mise à jour Firestore (`modifications[]`, statut cohérent avec les articles remis) |
+| `js/admin-clients.js` | **nouveau** : comptes = profils `clients/{uid}` + commandes regroupées par `userId` ; solde de fidélité (`loyaltyBalance`), dépense, tri / recherche, mouvements de points |
+| `js/profile.js` | **nouveau** : enregistre `email`, `nom`, `inscritLe`, `derniereVisite` dans `clients/{uid}` (fusion, une fois par session) |
+| `js/shop-common.js` | importe `js/profile.js` (toutes les pages boutique) |
+| `admin.html` | onglet « Clients » (`#tab-clients`), popup `#edit-modal` |
+| `js/admin.js` | écoute `clients`, onglet Clients et fiche compte, bouton « Modifier la commande » + popup, historique des modifications sur chaque commande, e-mail cliquable → fiche client |
+| `js/compte.js` | encadré « Commande modifiée par la maison » (dernière modification, motif, ancien → nouveau total) |
+| `firestore.rules` | `clients/{uid}` lisible par l'admin (écriture toujours réservée au propriétaire) |
+| `README.md` | sections Commandes et Clients |
+
+**À déployer** : `firebase deploy --only hosting,firestore:rules` (les règles sont nécessaires pour l'onglet Clients). Rien à migrer : les commandes sans `modifications` s'affichent comme avant.
+
 ## Boutique : créations hors saison masquées par défaut, rappel des contenants
 
 **Case « Afficher les créations hors saison »** (index), décochée par défaut : les créations hors de leur saison ou retirées manuellement (« Hors-Saison ») sont masquées partout sur la carte tant qu'elle n'est pas cochée.

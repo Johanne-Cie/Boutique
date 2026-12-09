@@ -37,14 +37,16 @@ service cloud.firestore {
 
     // ---------- Réglages ----------
     match /parametres/{docId} {
-      // fidelite et boutique : lisibles par tous (panier, compte, carte) ; prix : admin seulement
-      allow read: if docId in ["fidelite", "boutique"] || isAdmin();
+      // fidelite, boutique et conges (calendrier des congés) : lisibles par tous (panier, compte, carte) ; prix : admin seulement
+      allow read: if docId in ["fidelite", "boutique", "conges"] || isAdmin();
       allow write: if isAdmin();
     }
 
-    // ---------- Favoris : chacun les siens ----------
+    // ---------- Profil client (favoris, e-mail, nom, dates) : chacun le sien ; l'atelier lit tout ----------
+    // Lecture admin : onglet « Clients » de admin.html (liste des comptes, fidélité, commandes).
     match /clients/{uid} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if signedIn() && request.auth.uid == uid;
     }
 
     // ---------- Commandes ----------

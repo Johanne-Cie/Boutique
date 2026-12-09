@@ -1,8 +1,10 @@
 // Éléments communs aux pages boutique (index.html, produit.html, panier.html, compte.html)
 import { db, auth } from "./config.js";
 import { loadCart, persistCart, getCartCount } from "./cart.js";
-import { normalizeShopSettings, isDraft } from "./catalog.js";
+import { normalizeShopSettings, isDraft, esc, formatDateFR, addDaysISO } from "./catalog.js";
 import { createOrderWatcher, showAlert, orderNumber } from "./web-notify.js";
+import "./profile.js";
+import { normalizeConges, upcomingClosures, orderBlock, periodLabel, nextOpenISO } from "./conges.js"; // profil du compte (clients/{uid}) pour la liste des comptes de l'atelier
 import { collection, doc, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 
@@ -119,3 +121,50 @@ onAuthStateChanged(auth, (user) => {
     (err) => console.warn("Suivi des commandes indisponible :", err)
   );
 });
+
+// ---------- Congés de la maison (parametres/conges, public) ----------
+// Toutes les pages boutique : bandeau en tête de page ; le panier et la fiche produit écartent ces dates.
+export const conges = { periodes: [], ready: false };
+const congesListeners = new Set();
+/** `cb(conges)` à chaque changement (et tout de suite si déjà chargé). */
+export function onCongesChange(cb) {
+  congesListeners.add(cb);
+  if (conges.ready) cb(conges);
+  return () => congesListeners.delete(cb);
+}
+onSnapshot(
+  doc(db, "parametres", "conges"),
+  (snap) => {
+    conges.periodes = normalizeConges(snap.data());
+    conges.ready = true;
+    renderCongesBanner();
+    congesListeners.forEach((cb) => cb(conges));
+  },
+  (err) => {
+    console.error("Calendrier des congés illisible (parametres/conges). Déployez les règles : firebase deploy --only firestore:rules", err);
+    conges.ready = true;
+    congesListeners.forEach((cb) => cb(conges));
+  }
+);
+
+function renderCongesBanner() {
+  const main = document.querySelector("main");
+  if (!main) return;
+  let box = $("conges-banner");
+  const block = orderBlock(conges.periodes);
+  const list = upcomingClosures(conges.periodes);
+  if (!list.length) { box?.remove(); return; }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "conges-banner";
+    box.setAttribute("role", "status");
+    main.prepend(box);
+  }
+  box.className = `flash ${block ? "flash-warn" : "flash-info"} mb-8 space-y-1`;
+  const reprise = block ? nextOpenISO(block.debut, conges.periodes) : null;
+  box.innerHTML = (block
+    ? `<p><strong>La maison est en congés ${esc(periodLabel(block))}${block.motif ? ` (${esc(block.motif)})` : ""}.</strong> Les commandes sont fermées pendant cette période ; elles reprennent le ${esc(formatDateFR(addDaysISO(block.fin, 1), false))}${reprise ? `, pour un retrait à partir du ${esc(formatDateFR(reprise, false))}` : ""}.</p>`
+    : "") +
+    list.filter((p) => p !== block).map((p) =>
+      `<p>Fermeture ${esc(periodLabel(p))}${p.motif ? ` (${esc(p.motif)})` : ""} : aucun retrait possible ces jours-là${p.bloquerCommandes ? ", et les commandes seront fermées" : ""}.</p>`).join("");
+}

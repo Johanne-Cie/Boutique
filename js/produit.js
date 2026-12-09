@@ -1,4 +1,5 @@
-import { $, showToast, saveCart, catalog, subscribeCatalog } from "./shop-common.js";
+import { $, showToast, saveCart, catalog, subscribeCatalog, conges, onCongesChange } from "./shop-common.js";
+import { nextOpenISO } from "./conges.js";
 import { loadCart, addItem } from "./cart.js";
 import {
   esc, formatPrice, getAvailability, groupByCategory, seasonLabel,
@@ -199,7 +200,7 @@ function renderProductPage() {
             <div>
               <p class="text-xs uppercase tracking-[0.18em] font-medium">Temps de préparation</p>
               <p class="text-xs text-[#7F7973] mt-1">${prep > 1
-                ? `À commander au moins ${esc(formatPrepDays(prep))} à l'avance${orderable && !preorder ? ` &middot; retrait possible dès le ${esc(formatDateFR(earliestPickupISO(p), false))}` : ""}`
+                ? `À commander au moins ${esc(formatPrepDays(prep))} à l'avance${orderable && !preorder ? ` &middot; retrait possible dès le ${esc(formatDateFR(nextOpenISO(earliestPickupISO(p), conges.periodes), false))}` : ""}`
                 : "À commander au plus tard la veille du retrait"}</p>
             </div>
             <span class="text-xs uppercase tracking-[0.15em] text-[#7F7973] shrink-0">${esc(formatPrepDays(prep))}</span>
@@ -259,6 +260,7 @@ productDetail.addEventListener("click", (e) => {
 });
 
 subscribeCatalog(renderProductPage);
+onCongesChange(() => { if (catalog.ready) renderProductPage(); }); // « retrait possible dès le » enjambe les congés
 onFavoritesChange(() => {
   const btn = productDetail.querySelector("button[data-fav-id]");
   if (btn) btn.outerHTML = heartButton(btn.dataset.favId, catalog.products.find((x) => x.id === productId)?.nom, "shrink-0 mt-2");

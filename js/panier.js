@@ -1,5 +1,6 @@
 import { db } from "./config.js";
-import { $, showToast, saveCart, catalog, subscribeCatalog } from "./shop-common.js";
+import { $, showToast, saveCart, catalog, subscribeCatalog, conges, onCongesChange } from "./shop-common.js";
+import { closureOn, closureMessage, nextOpenISO, orderBlock, periodLabel } from "./conges.js";
 import { loadCart, getCartTotal, setItemDate, applyFirstDateToAll, removeItem } from "./cart.js";
 import {
   ADMIN_EMAIL, esc, formatPrice, formatDateFR, parseISODate,
@@ -67,14 +68,15 @@ function pushFlash(tone, lines) {
 // ---------- Dates : chaque création n'est ouverte à la commande que sur sa saison,
 // et jamais avant la fin de son temps de préparation (aujourd'hui + N jours) ----------
 /** Première date possible pour un article (temps de préparation de la pâtisserie, 1 jour par défaut). */
-const itemEarliest = (item) => earliestPickupISO(liveOf(item));
+// Les jours de congés (parametres/conges) sont enjambés : retrait au plus tôt le premier jour d'ouverture.
+const itemEarliest = (item) => nextOpenISO(earliestPickupISO(liveOf(item)), conges.periodes);
 
 /** Fenêtre de dates possible pour un article : { min, max|null }. */
 function itemWindow(item) {
   const live = liveOf(item);
   const earliest = itemEarliest(item);
   const w = seasonWindow(live?.saison, earliest);
-  return { min: w.start > earliest ? w.start : earliest, max: w.end };
+  return { min: nextOpenISO(w.start > earliest ? w.start : earliest, conges.periodes), max: w.end };
 }
 
 function dateProblem(item) {
@@ -86,6 +88,8 @@ function dateProblem(item) {
       ? `Date trop proche : cette création demande ${formatPrepDays(n)} de préparation. Retrait possible à partir du ${formatDateFR(earliest, false)}.`
       : "Date trop proche : à partir de demain.";
   }
+  const ferme = closureOn(item.date, conges.periodes);
+  if (ferme) return closureMessage(ferme, conges.periodes);
   const live = liveOf(item);
   if (catalog.products.length && !live) return "Cette création n'est plus proposée.";
   if (live && !isOrderable(live)) return "Cette création n'est plus disponible.";
@@ -372,6 +376,11 @@ subscribeLoyaltySettings((cfg, err) => {
 $("submit-order-btn").addEventListener("click", async () => {
   if (!state.user || state.cart.length === 0) return;
 
+  const block = orderBlock(conges.periodes);
+  if (block) {
+    showToast("La maison est en congés : commandes fermées");
+    return;
+  }
   state.showDateErrors = true;
   renderCartDates();
   const invalid = state.cart.find((i) => !i.date || dateProblem(i));
@@ -444,6 +453,32 @@ $("submit-order-btn").addEventListener("click", async () => {
 // Le catalogue sert à vérifier disponibilité et saisonnalité des articles du panier
 subscribeCatalog(() => {
   if (state.authReady && state.user && state.cart.length) renderCart();
+});
+
+// Congés : dates refusées pendant les fermetures, et validation impossible si les commandes sont fermées
+function renderOrderBlock() {
+  const block = orderBlock(conges.periodes);
+  const btn = $("submit-order-btn");
+  let msg = $("conges-order-block");
+  if (!block) {
+    msg?.remove();
+    if (btn.dataset.conges) { btn.disabled = false; btn.textContent = "Valider la commande"; delete btn.dataset.conges; }
+    return;
+  }
+  btn.disabled = true;
+  btn.dataset.conges = "1";
+  btn.textContent = "Commandes fermées (congés)";
+  if (!msg) {
+    msg = document.createElement("p");
+    msg.id = "conges-order-block";
+    msg.className = "flash flash-warn";
+    btn.insertAdjacentElement("beforebegin", msg);
+  }
+  msg.textContent = `La maison est en congés ${periodLabel(block)}${block.motif ? ` (${block.motif})` : ""} : les commandes sont fermées pendant cette période. Votre panier est conservé.`;
+}
+onCongesChange(() => {
+  renderOrderBlock();
+  if (state.authReady && state.user && state.cart.length) renderCartDates();
 });
 
 renderFlash();
