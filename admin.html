@@ -59,7 +59,7 @@
         <h1 class="font-serif text-3xl sm:text-4xl mt-1">Gestion de la Maison</h1>
       </div>
 
-      <nav class="flex border-b border-[#2C2A29]/15 gap-6 sm:gap-8 overflow-x-auto">
+      <nav id="admin-tabs" class="flex border-b border-[#2C2A29]/15 gap-6 sm:gap-8 overflow-x-auto">
         <button type="button" data-tab="commandes" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Commandes <span id="pending-badge" class="hidden ml-1 bg-[#2C2A29] text-[#FDFBF7] text-[10px] px-1.5 py-0.5 rounded-full align-middle">0</span></button>
         <button type="button" data-tab="clients" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Clients <span id="clients-count" class="hidden ml-1 text-[10px] text-[#7F7973]"></span></button>
         <button type="button" data-tab="conges" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Congés <span id="conges-badge" class="hidden ml-1 bg-amber-600 text-white text-[10px] px-1.5 py-0.5 rounded-full align-middle"></span></button>
@@ -95,6 +95,7 @@
           <div class="flex flex-wrap gap-3">
             <input type="search" id="clients-search" placeholder="Rechercher (e-mail ou nom)..." class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]" />
             <select id="clients-sort" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+            <button type="button" data-action="create-open" class="px-4 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors whitespace-nowrap">+ Nouvelle commande</button>
           </div>
         </div>
         <p id="clients-error" class="hidden text-xs text-red-700">Lecture des profils clients refusée : déployez les règles Firestore (firestore.rules). Les comptes ayant commandé restent listés.</p>
@@ -439,6 +440,15 @@
           <button type="submit" class="px-6 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.2em] hover:bg-[#43403E] transition-colors">Enregistrer</button>
         </form>
 
+        <div class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-4 max-w-3xl">
+          <div>
+            <h3 class="font-serif text-xl">Ordre des onglets</h3>
+            <p class="text-xs text-[#7F7973] mt-1 leading-relaxed">Glissez-déposez les onglets, ou utilisez les flèches. Le premier onglet s'ouvre par défaut à l'arrivée sur l'administration. Enregistré aussitôt, et retrouvé sur tous vos appareils.</p>
+          </div>
+          <ol id="tabs-order-list" class="list-none border border-[#2C2A29]/15 divide-y divide-[#2C2A29]/10 bg-[#FDFBF7]"></ol>
+          <button type="button" data-action="tabs-reset" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Rétablir l'ordre par défaut</button>
+        </div>
+
         <div class="bg-white border border-[#2C2A29]/15 p-6 sm:p-8 space-y-2 max-w-3xl">
           <h3 class="font-serif text-xl">Alertes de commande</h3>
           <div id="notif-admin" class="space-y-3 leading-relaxed"></div>
@@ -467,6 +477,12 @@
     <div id="edit-modal-body" class="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-[#FDFBF7] border border-[#2C2A29] p-6 sm:p-8 space-y-5 shadow-xl"></div>
   </div>
 
+  <!-- Popup : nouvelle commande saisie par l'atelier pour un client -->
+  <div id="create-modal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="create-modal-title">
+    <div data-action="create-cancel" class="absolute inset-0 bg-[#2C2A29]/50"></div>
+    <div id="create-modal-body" class="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto bg-[#FDFBF7] border border-[#2C2A29] p-6 sm:p-8 space-y-5 shadow-xl"></div>
+  </div>
+
   <div id="toast" class="fixed bottom-6 right-6 z-50 bg-[#2C2A29] text-[#FDFBF7] px-5 py-3 text-xs uppercase tracking-[0.18em] shadow-lg translate-y-20 opacity-0 transition-all duration-300 pointer-events-none"></div>
 
   <style>
@@ -476,6 +492,9 @@
     .tab-btn { border-color:transparent; color:#7F7973; }
     .tab-btn.is-active { border-color:#2C2A29; color:#2C2A29; font-weight:500; }
     .order-view-btn.is-active { background:#2C2A29; color:#FDFBF7; }
+    .tab-row.is-dragging { opacity:.4; }
+    .tab-row.drop-before { box-shadow: inset 0 2px 0 #2C2A29; }
+    .tab-row.drop-after { box-shadow: inset 0 -2px 0 #2C2A29; }
   </style>
 
   <script type="module" src="js/admin.js"></script>

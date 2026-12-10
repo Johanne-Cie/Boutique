@@ -37,7 +37,8 @@ service cloud.firestore {
 
     // ---------- Réglages ----------
     match /parametres/{docId} {
-      // fidelite, boutique et conges (calendrier des congés) : lisibles par tous (panier, compte, carte) ; prix : admin seulement
+      // fidelite, boutique et conges (calendrier des congés) : lisibles par tous (panier, compte, carte) ;
+      // prix et admin (ordre des onglets de l'administration) : admin seulement
       allow read: if docId in ["fidelite", "boutique", "conges"] || isAdmin();
       allow write: if isAdmin();
     }
@@ -59,6 +60,8 @@ service cloud.firestore {
       //   mailsSent, icsEvents… ne peuvent pas être fournis) ;
       // - statut initial imposé « En attente », date de création = heure du serveur ;
       // - la commande est rattachée au compte et à l'e-mail du client connecté.
+      // L'admin peut créer une commande pour un client (onglet Clients, js/order-create.js) :
+      // champs supplémentaires creeeParAtelier, clientNom, accepteeLe ; userId absent pour un client sans compte.
       allow create: if isAdmin() || (
         signedIn()
         && request.resource.data.keys().hasOnly([

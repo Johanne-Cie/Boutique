@@ -5,6 +5,14 @@ import { normalizeOrderStatut, isOrderVoid, isOrderOpen } from "./catalog.js";
 import { loyaltyBalance, normalizeLoyalty, pointsFor } from "./loyalty.js";
 
 const millis = (o) => o.createdAt?.toMillis?.() ?? (typeof o.createdAt === "number" ? o.createdAt : 0);
+/** Clé de regroupement d'une commande : compte Firebase, sinon e-mail, sinon nom (client sans compte). */
+export function orderAccountKey(o) {
+  if (o?.userId) return o.userId;
+  const email = String(o?.userEmail || "").trim().toLowerCase();
+  if (email) return `email:${email}`;
+  return `nom:${String(o?.clientNom || "").trim().toLocaleLowerCase("fr")}`;
+}
+
 const tsMillis = (v) => v?.toMillis?.() ?? (typeof v === "string" ? Date.parse(v) || 0 : Number(v) || 0);
 
 /**
@@ -26,19 +34,20 @@ export function buildAccounts(orders, clients, loyalty) {
     a.favoris = Array.isArray(c.favoris) ? c.favoris : [];
   }
   for (const o of orders || []) {
-    const key = o.userId || `email:${(o.userEmail || "").toLowerCase()}`;
-    const a = get(key);
+    const a = get(orderAccountKey(o));
     if (!a.email && o.userEmail) a.email = o.userEmail;
+    if (!a.nom && o.clientNom) a.nom = o.clientNom;
     a.orders.push(o);
   }
   const cfg = normalizeLoyalty(loyalty);
   return [...map.values()]
-    .filter((a) => a.email || a.orders.length)
+    .filter((a) => a.email || a.nom || a.orders.length)
     .map((a) => {
       a.orders.sort((x, y) => millis(y) - millis(x));
       const valides = a.orders.filter((o) => !isOrderVoid(o));
       return {
         ...a,
+        sansCompte: /^(email|nom):/.test(a.uid),  // client sans compte boutique (commande saisie par l'atelier)
         nbCommandes: a.orders.length,
         nbEnCours: a.orders.filter(isOrderOpen).length,
         depense: Math.round(valides.reduce((s, o) => s + (Number(o.total) || 0), 0) * 100) / 100,

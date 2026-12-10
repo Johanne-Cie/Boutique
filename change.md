@@ -1,3 +1,23 @@
+## Admin : créer une commande pour un client, ordre des onglets
+
+**Onglet « Clients » → « + Nouvelle commande »** (aussi « + Commande » sur chaque compte et « + Créer une commande » sur la fiche) : l'atelier saisit une commande pour un client, avec ou sans compte boutique. Acceptée d'office (ou « En attente »), elle suit le même circuit qu'une commande passée en ligne.
+
+**Paramètres → « Ordre des onglets »** : glisser-déposer ou flèches ; le premier onglet est celui ouvert par défaut. Enregistré pour tous les appareils.
+
+| Fichier | Changement |
+|---|---|
+| `js/order-create.js` | **nouveau** : brouillon de commande (client, lignes, note, statut), rattachement d'un e-mail à un compte existant, validation, avertissements non bloquants (temps de préparation, épuisé, saison, congés), document `commandes` (`creeeParAtelier`, `clientNom`) |
+| `js/admin-tabs.js` | **nouveau** : ordre des onglets (`normalizeTabOrder`, `moveTab`, `moveTabTo`) |
+| `js/admin-clients.js` | `orderAccountKey` : regroupement par compte, sinon e-mail, sinon nom ; `sansCompte` ; nom repris de la commande |
+| `js/admin.js` | popup « Nouvelle commande », boutons dans l'onglet Clients ; nom / « Saisie par l'atelier » sur les commandes ; pas d'alerte navigateur pour une commande saisie par l'atelier ; ordre des onglets (écoute `parametres/admin`, cache `localStorage`, liste glisser-déposer dans Paramètres) |
+| `admin.html` | bouton « + Nouvelle commande », popup `#create-modal`, carte « Ordre des onglets » (`#tabs-order-list`), `id="admin-tabs"` sur la barre d'onglets |
+| `js/compte.js` | « Enregistrée par la maison le… » sur une commande saisie par l'atelier |
+| `firestore.rules` | commentaire : `parametres/admin` (privé, déjà couvert par la règle existante) ; la création de commande par l'admin était déjà autorisée |
+| `scripts/tests/admin-front.test.js` | **nouveau** : tests de `order-create`, `admin-tabs`, `admin-clients` |
+| `README.md` | sections Clients et Paramètres |
+
+**À déployer** : `firebase deploy --only hosting` (règles inchangées sur le fond). Rien à migrer : sans `parametres/admin`, l'ordre par défaut s'applique.
+
 ## Calendrier des congés
 
 **Onglet « Congés »** : périodes de fermeture. Aucun retrait possible pendant une période ; option « Fermer aussi les commandes » pour bloquer toute commande pendant la période. Bandeau d'information sur la boutique (45 jours avant), commandes déjà passées pendant les congés signalées en admin.

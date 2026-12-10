@@ -10,6 +10,11 @@ import {
   prepDays, formatPrepDays, productImages, isOrderable, isPreorder, findParfum
 } from "./catalog.js";
 import {
+  newOrderDraft, lineFromProduct, applyParfum, draftTotal, draftWarnings, validateNewOrder,
+  buildNewOrder, resolveClient, isRealUid, CREATE_STATUTS, MAX_QTY as CREATE_MAX_QTY
+} from "./order-create.js";
+import { DEFAULT_TAB_ORDER, TAB_ORDER_CACHE_KEY, normalizeTabOrder, moveTab, moveTabTo, sameOrder } from "./admin-tabs.js";
+import {
   imageToDataUrl, uploadErrorMessage, logUploadError, looksLikeImage,
   isImageSrc, isDataImage, imageChars, formatKo, PHOTO_BUDGET, TARGET_CHARS, DOC_LIMIT
 } from "./image-upload.js";
@@ -20,7 +25,7 @@ import {
 } from "./costs.js";
 import { normalizeLoyalty, DEFAULT_LOYALTY, pointsFor } from "./loyalty.js";
 import { draftFromOrder, editedArticles, editedTotals, describeChanges, validateDraft, buildOrderUpdate, MAX_QTY } from "./order-edit.js";
-import { buildAccounts, filterAccounts, loyaltyLedger, ACCOUNT_SORTS } from "./admin-clients.js";
+import { buildAccounts, filterAccounts, loyaltyLedger, ACCOUNT_SORTS, orderAccountKey } from "./admin-clients.js";
 import { normalizeConges, closureOn, orderBlock, periodLabel, periodDays } from "./conges.js";
 import { createOrderWatcher, showAlert, mountNotifOptIn, notifPermission, orderNumber } from "./web-notify.js";
 import {
@@ -56,6 +61,8 @@ const state = {
   clientsSort: "recent",
   clientSel: null,                            // compte dont la fiche est ouverte (uid)
   edit: null,                                 // modification de commande en cours (voir js/order-edit.js)
+  create: null,                               // nouvelle commande saisie par l'atelier (voir js/order-create.js)
+  tabOrder: [...DEFAULT_TAB_ORDER],           // ordre des onglets (parametres/admin, privé ; voir js/admin-tabs.js)
   conges: []                                  // périodes de fermeture (parametres/conges, voir js/conges.js)
 };
 let unsubscribers = [];
@@ -190,6 +197,7 @@ function startListeners() {
         renderClients();
         renderConges();
         if (state.edit) renderEditSummary();
+        if (state.create) renderCreateSummary();
         if (!snap.metadata.hasPendingWrites) alertAdmin(watchAdminOrders(state.orders));
       },
       (err) => {
@@ -215,7 +223,11 @@ function startListeners() {
     onSnapshot(doc(db, "parametres", "boutique"), (snap) => {
       state.shop = normalizeShopSettings(snap.data());
       renderSettings();
-    }, (err) => console.warn("Paramètres de la boutique :", err))
+    }, (err) => console.warn("Paramètres de la boutique :", err)),
+    onSnapshot(doc(db, "parametres", "admin"), (snap) => {
+      const order = normalizeTabOrder(snap.data()?.ordreOnglets);
+      if (!sameOrder(order, state.tabOrder)) setTabOrder(order);
+    }, (err) => console.warn("Ordre des onglets :", err))
   );
 }
 
@@ -225,7 +237,7 @@ const ADMIN_URL = "admin.html#commandes";
 
 function alertAdmin(changes) {
   const events = changes.filter(({ order, before, now }) =>
-    (before === undefined && now === "En attente") ||
+    (before === undefined && now === "En attente" && !order.creeeParAtelier) ||
     (now === "Annulée" && order.annuleePar === "client"));
   if (events.length > 3) {
     const nouvelles = events.filter((e) => e.now === "En attente").length;
@@ -238,7 +250,7 @@ function alertAdmin(changes) {
     const annulee = now === "Annulée";
     const articles = (order.articles || []).map((a) => `${a.quantity} × ${articleLabel(a)}`).join(", ");
     showAlert(annulee ? `Commande annulée #${orderNumber(order)}` : `Nouvelle commande #${orderNumber(order)}`, {
-      body: `${order.userEmail || "Client"} — ${formatPrice(order.total || 0)}${articles ? `\n${articles}` : ""}`,
+      body: `${clientLabel(order)} — ${formatPrice(order.total || 0)}${articles ? `\n${articles}` : ""}`,
       url: ADMIN_URL,
       tag: `admin-${order.id}-${now}`
     });
@@ -252,20 +264,104 @@ mountNotifOptIn($("notif-admin"), {
 mountNotifOptIn($("notif-admin-banner"), { texte: "Être alerté à chaque nouvelle commande ou annulation ?" });
 if (notifPermission() !== "default") $("notif-admin-banner")?.classList.add("hidden");
 
-// ---------------- Onglets ----------------
-const TABS = ["commandes", "clients", "conges", "patisseries", "categories", "couts", "parametres"];
+// ---------------- Onglets (ordre réglable dans Paramètres) ----------------
+const TABS = [...DEFAULT_TAB_ORDER];
+const TAB_LABELS = Object.fromEntries([...document.querySelectorAll(".tab-btn")]
+  .map((b) => [b.dataset.tab, (b.firstChild?.textContent || b.textContent).trim()]));
+const hashTab = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : null);
+let tabChosen = Boolean(hashTab()); // onglet demandé (lien direct ou clic) : l'ordre chargé ensuite ne le change pas
+
 function showTab(tab) {
   state.tab = tab;
   TABS.forEach((t) => $(`tab-${t}`).classList.toggle("hidden", t !== tab));
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("is-active", b.dataset.tab === tab));
   history.replaceState(null, "", `#${tab}`);
 }
-document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
-showTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "commandes");
+
+/** Réordonne la barre d'onglets et la liste des Paramètres ; le 1er onglet est celui ouvert par défaut. */
+function applyTabOrder() {
+  const nav = $("admin-tabs");
+  for (const t of state.tabOrder) {
+    const b = nav.querySelector(`.tab-btn[data-tab="${t}"]`);
+    if (b) nav.appendChild(b);
+  }
+  renderTabsOrder();
+}
+
+function setTabOrder(order) {
+  state.tabOrder = normalizeTabOrder(order);
+  try { localStorage.setItem(TAB_ORDER_CACHE_KEY, JSON.stringify(state.tabOrder)); } catch { /* stockage indisponible */ }
+  applyTabOrder();
+  if (!tabChosen) showTab(state.tabOrder[0]);
+}
+
+function saveTabOrder(order) {
+  const next = normalizeTabOrder(order);
+  if (sameOrder(next, state.tabOrder)) return;
+  tabChosen = true; // on est dans Paramètres : on y reste
+  setTabOrder(next);
+  run(() => setDoc(doc(db, "parametres", "admin"), { ordreOnglets: next, updatedAt: serverTimestamp() }, { merge: true }),
+    "Ordre des onglets enregistré", "Erreur d'enregistrement de l'ordre des onglets (règles Firestore déployées ?)");
+}
+
+function renderTabsOrder() {
+  const box = $("tabs-order-list");
+  if (!box) return;
+  const n = state.tabOrder.length;
+  const arrow = (t, step, i) => {
+    const off = (step < 0 && i === 0) || (step > 0 && i === n - 1);
+    return `<button type="button" data-action="tabs-move" data-tab="${t}" data-step="${step}" ${off ? "disabled" : ""} class="w-8 h-8 border border-[#2C2A29]/30 hover:border-[#2C2A29] disabled:opacity-30 disabled:cursor-not-allowed" aria-label="${step < 0 ? "Monter" : "Descendre"} l'onglet ${esc(TAB_LABELS[t] || t)}">${step < 0 ? "↑" : "↓"}</button>`;
+  };
+  box.innerHTML = state.tabOrder.map((t, i) => `
+    <li draggable="true" data-tab-row="${t}" class="tab-row flex items-center gap-3 px-3 py-2 bg-white cursor-grab select-none">
+      <span class="text-[#7F7973] text-lg leading-none" aria-hidden="true">⠿</span>
+      <span class="w-5 text-xs text-[#7F7973] text-right">${i + 1}.</span>
+      <span class="flex-1 text-sm">${esc(TAB_LABELS[t] || t)}${i === 0 ? ` <span class="ml-2 text-[10px] uppercase tracking-[0.12em] border border-[#2C2A29]/30 px-1.5 py-0.5 text-[#7F7973]">Ouvert par défaut</span>` : ""}</span>
+      ${arrow(t, -1, i)}${arrow(t, 1, i)}
+    </li>`).join("");
+}
+
+// Glisser-déposer dans la liste des Paramètres (souris ; sur mobile, les flèches)
+let dragTab = null;
+const tabsList = $("tabs-order-list");
+const clearDropMarks = () => tabsList.querySelectorAll(".tab-row").forEach((r) => r.classList.remove("drop-before", "drop-after", "is-dragging"));
+const dropAfter = (row, e) => { const r = row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+tabsList.addEventListener("dragstart", (e) => {
+  const row = e.target.closest("[data-tab-row]");
+  if (!row) return;
+  dragTab = row.dataset.tabRow;
+  row.classList.add("is-dragging");
+  e.dataTransfer.effectAllowed = "move";
+  try { e.dataTransfer.setData("text/plain", dragTab); } catch { /* Firefox exige une donnée */ }
+});
+tabsList.addEventListener("dragover", (e) => {
+  const row = e.target.closest("[data-tab-row]");
+  if (!dragTab || !row) return;
+  e.preventDefault();
+  const after = dropAfter(row, e);
+  tabsList.querySelectorAll(".tab-row").forEach((r) => r.classList.remove("drop-before", "drop-after"));
+  if (row.dataset.tabRow !== dragTab) row.classList.add(after ? "drop-after" : "drop-before");
+});
+tabsList.addEventListener("drop", (e) => {
+  const row = e.target.closest("[data-tab-row]");
+  if (!dragTab || !row) return;
+  e.preventDefault();
+  const next = moveTabTo(state.tabOrder, dragTab, row.dataset.tabRow, dropAfter(row, e));
+  dragTab = null;
+  clearDropMarks();
+  saveTabOrder(next);
+});
+tabsList.addEventListener("dragend", () => { dragTab = null; clearDropMarks(); });
+
+document.querySelectorAll(".tab-btn").forEach((b) => b.addEventListener("click", () => { tabChosen = true; showTab(b.dataset.tab); }));
+// Ordre connu de ce navigateur (cache) appliqué tout de suite ; Firestore le confirme ou le corrige ensuite
+state.tabOrder = normalizeTabOrder((() => { try { return JSON.parse(localStorage.getItem(TAB_ORDER_CACHE_KEY)); } catch { return null; } })());
+applyTabOrder();
+showTab(hashTab() || state.tabOrder[0]);
 // Lien direct / retour navigateur : l'onglet suit le hash
 window.addEventListener("hashchange", () => {
-  const t = location.hash.slice(1);
-  if (TABS.includes(t) && t !== state.tab) showTab(t);
+  const t = hashTab();
+  if (t && t !== state.tab) { tabChosen = true; showTab(t); }
 });
 
 // =============================================================
@@ -325,6 +421,8 @@ const orderArticles = (o) =>
   (o.articles || []).map((a) => ({ ...a, date: a.dateRetrait || o.dateRetrait || "" }));
 
 const shortId = (o) => o.id.slice(0, 8).toUpperCase();
+/** Client d'une commande : e-mail, sinon nom (client sans compte, commande saisie par l'atelier). */
+const clientLabel = (o) => o?.userEmail || o?.clientNom || "Client";
 // Retrait partiel : chaque article peut être remis séparément (ex. précommande retirée plus tard)
 const REMISE_STATUTS = ["Acceptée", "En préparation", "Prête", "Retrait partiel", "Retirée"];
 const remisCount = (o) => (o.articles || []).filter((a) => a.remis).length;
@@ -400,8 +498,9 @@ function renderByOrder() {
         <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A29]/10 pb-3">
           <div>
             <span class="text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">Commande #${esc(shortId(o))}</span>
-            <p class="text-sm font-medium mt-0.5"><button type="button" data-action="client-open" data-id="${esc(accountKey(o))}" class="hover:underline underline-offset-4 text-left" title="Voir le compte, la fidélité et les commandes de ce client">${esc(o.userEmail || "Client")}</button></p>
-            <p class="text-[10px] text-[#7F7973] mt-0.5">Passée le ${esc(placed)}</p>
+            <p class="text-sm font-medium mt-0.5"><button type="button" data-action="client-open" data-id="${esc(accountKey(o))}" class="hover:underline underline-offset-4 text-left" title="Voir le compte, la fidélité et les commandes de ce client">${esc(clientLabel(o))}</button></p>
+            ${o.clientNom && o.userEmail ? `<p class="text-xs text-[#7F7973]">${esc(o.clientNom)}</p>` : ""}
+            <p class="text-[10px] text-[#7F7973] mt-0.5">${o.creeeParAtelier ? "Saisie par l'atelier" : "Passée"} le ${esc(placed)}${o.creeeParAtelier && !o.userId ? " &bull; client sans compte boutique" : ""}</p>
           </div>
           <div class="text-right space-y-2">
             <span class="font-serif text-xl">${formatPrice(o.total)}</span>
@@ -519,7 +618,7 @@ function renderPickupModal() {
   $("pickup-modal-body").innerHTML = `
     <div class="space-y-1">
       <h3 id="pickup-modal-title" class="font-serif text-2xl">Qu'est-ce qui part aujourd'hui ?</h3>
-      <p class="text-sm text-[#7F7973]">Commande #${esc(shortId(o))} &bull; ${esc(o.userEmail || "Client")}. Les articles prévus aujourd'hui sont cochés.</p>
+      <p class="text-sm text-[#7F7973]">Commande #${esc(shortId(o))} &bull; ${esc(clientLabel(o))}. Les articles prévus aujourd'hui sont cochés.</p>
     </div>
     <ul class="border border-[#2C2A29]/15 bg-white divide-y divide-[#2C2A29]/10 text-sm">${arts.map(ligne).join("")}</ul>
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -673,7 +772,7 @@ function renderByDay() {
           <p class="text-sm">${sortedTotals.map(([n, t]) => `<strong>${t.q}&times;</strong> ${esc(n)}${recipeLink(t.id, "ml-1")}`).join(" &nbsp;&bull;&nbsp; ")}</p>
         </div>
         <ul class="text-xs space-y-1 text-[#7F7973]">
-          ${lines.map((l) => `<li>${l.quantity} &times; ${esc(articleLabel(l))} &mdash; #${esc(shortId(l.order))} &middot; ${esc(l.order.userEmail || "Client")} &middot; <em>${esc(statutOf(l.order))}</em></li>`).join("")}
+          ${lines.map((l) => `<li>${l.quantity} &times; ${esc(articleLabel(l))} &mdash; #${esc(shortId(l.order))} &middot; ${esc(clientLabel(l.order))} &middot; <em>${esc(statutOf(l.order))}</em></li>`).join("")}
         </ul>
       </article>`;
   }).join("");
@@ -682,7 +781,7 @@ function renderByDay() {
 // ---------- Modification d'une commande (quantités, prix, dates, articles) ----------
 // Possible à tout moment, même après coup : ex. 2 fournées de cookies acceptées, plus assez de beurre → 1.
 // Calculs : js/order-edit.js. Le total, la remise fidélité (même %) et donc les points suivent.
-const accountKey = (o) => o.userId || `email:${String(o.userEmail || "").toLowerCase()}`;
+const accountKey = orderAccountKey;
 let focusBeforeEdit = null;
 
 /** Historique des modifications d'une commande (admin). */
@@ -822,7 +921,7 @@ function renderEditModal() {
   $("edit-modal-body").innerHTML = `
     <div class="space-y-1">
       <h3 id="edit-modal-title" class="font-serif text-2xl">Modifier la commande #${esc(shortId(o))}</h3>
-      <p class="text-sm text-[#7F7973]">${esc(o.userEmail || "Client")} &bull; <span class="inline-block text-[11px] px-2 py-0.5 border ${STATUT_STYLE[statut] || ""}">${esc(statut)}</span></p>
+      <p class="text-sm text-[#7F7973]">${esc(clientLabel(o))} &bull; <span class="inline-block text-[11px] px-2 py-0.5 border ${STATUT_STYLE[statut] || ""}">${esc(statut)}</span></p>
     </div>
     ${changed ? `<div class="text-xs bg-amber-50 border border-amber-200 text-amber-900 p-3 flex flex-wrap items-center justify-between gap-2"><span>La commande a changé entre-temps (autre onglet, retrait…).</span><button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="underline uppercase tracking-[0.12em] text-[10px]">Repartir de la version actuelle</button></div>` : ""}
     ${apres ? `<p class="text-xs bg-white border border-[#2C2A29]/15 p-3 text-[#7F7973]">Commande déjà « ${esc(statut)} » : la modification après coup reste possible (ex. un article non fourni). Un article ajouté et pas encore remis repasse la commande en retrait partiel.</p>` : ""}
@@ -931,12 +1030,13 @@ function renderClients() {
         <tbody class="divide-y divide-[#2C2A29]/10">
           ${list.map((a) => `
             <tr class="${a.uid === state.clientSel ? "bg-[#FDFBF7]" : ""}">
-              <td class="p-3"><span class="font-medium">${esc(a.email || "(e-mail inconnu)")}</span>${a.nom ? `<span class="block text-[#7F7973]">${esc(a.nom)}</span>` : ""}</td>
+              <td class="p-3"><span class="font-medium">${esc(a.email || a.nom || "(e-mail inconnu)")}</span>${a.nom && a.email ? `<span class="block text-[#7F7973]">${esc(a.nom)}</span>` : ""}${a.sansCompte ? `<span class="block text-[10px] uppercase tracking-[0.12em] text-[#7F7973]">Sans compte boutique</span>` : ""}</td>
               <td class="p-3 text-right">${a.nbCommandes}${a.nbEnCours ? `<span class="block text-[#7F7973]">${a.nbEnCours} en cours</span>` : ""}</td>
               <td class="p-3 text-right">${formatPrice(a.depense)}</td>
               <td class="p-3 text-right"><strong>${a.fidelite.solde} pt${a.fidelite.solde > 1 ? "s" : ""}</strong>${a.fidelite.enAttente ? `<span class="block text-[#7F7973]">+${a.fidelite.enAttente} à venir</span>` : ""}${loyaltyOn ? "" : `<span class="block text-[#7F7973]">programme inactif</span>`}</td>
               <td class="p-3">${a.derniereCommande ? esc(fmtDate(a.derniereCommande)) : `<span class="text-[#7F7973]">Aucune</span>`}</td>
-              <td class="p-3 text-right"><button type="button" data-action="client-open" data-id="${esc(a.uid)}" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors whitespace-nowrap">Voir</button></td>
+              <td class="p-3 text-right whitespace-nowrap"><button type="button" data-action="client-open" data-id="${esc(a.uid)}" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Voir</button>
+                <button type="button" data-action="create-open" data-id="${esc(a.uid)}" class="ml-1 px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors" title="Créer une commande pour ${esc(a.email || a.nom)}">+ Commande</button></td>
             </tr>`).join("")}
         </tbody>
       </table>
@@ -957,11 +1057,15 @@ function clientDetailHtml(a) {
       <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A29]/10 pb-4">
         <div>
           <span class="text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">Compte client</span>
-          <h3 id="client-detail-title" class="font-serif text-2xl break-all">${esc(a.email || "(e-mail inconnu)")}</h3>
-          <p class="text-xs text-[#7F7973] mt-1">${[a.nom && esc(a.nom), a.inscritLe && `Inscrit le ${esc(fmtDate(a.inscritLe))}`, a.derniereVisite && `dernière visite le ${esc(fmtDate(a.derniereVisite))}`].filter(Boolean).join(" &bull; ") || "Profil non renseigné (pas de visite depuis la mise en place des profils)"}</p>
+          <h3 id="client-detail-title" class="font-serif text-2xl break-all">${esc(a.email || a.nom || "(e-mail inconnu)")}</h3>
+          ${a.sansCompte ? `<p class="text-xs text-amber-800 mt-1">Client sans compte boutique : commandes saisies par l'atelier, invisibles dans « Mon compte » tant qu'il ne commande pas avec un compte à cette adresse.</p>` : ""}
+          <p class="text-xs text-[#7F7973] mt-1">${[a.nom && a.email && esc(a.nom), a.inscritLe && `Inscrit le ${esc(fmtDate(a.inscritLe))}`, a.derniereVisite && `dernière visite le ${esc(fmtDate(a.derniereVisite))}`].filter(Boolean).join(" &bull; ") || (a.sansCompte ? "" : "Profil non renseigné (pas de visite depuis la mise en place des profils)")}</p>
           ${favs.length ? `<p class="text-xs text-[#7F7973] mt-1">♥ Favoris : ${favs.map(esc).join(", ")}</p>` : ""}
         </div>
-        <button type="button" data-action="client-close" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Fermer</button>
+        <div class="flex items-center gap-4">
+          <button type="button" data-action="create-open" data-id="${esc(a.uid)}" class="px-4 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors">+ Créer une commande</button>
+          <button type="button" data-action="client-close" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Fermer</button>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -997,7 +1101,7 @@ function clientDetailHtml(a) {
           return `
           <div class="border border-[#2C2A29]/15 p-4 space-y-2">
             <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <span class="text-sm font-medium">#${esc(shortId(o))} <span class="text-[11px] text-[#7F7973] font-normal">passée le ${esc(placed(o))}</span></span>
+              <span class="text-sm font-medium">#${esc(shortId(o))} <span class="text-[11px] text-[#7F7973] font-normal">${o.creeeParAtelier ? "saisie par l'atelier" : "passée"} le ${esc(placed(o))}</span></span>
               <span class="flex items-center gap-3"><span class="inline-block text-[11px] px-2 py-0.5 border ${STATUT_STYLE[st] || ""}">${esc(st)}</span><span class="font-serif text-lg">${formatPrice(o.total)}</span></span>
             </div>
             <ul class="text-xs space-y-0.5">${orderArticles(o).map((x) => `<li class="${x.remis ? "opacity-60" : ""}">${x.quantity} &times; ${esc(articleLabel(x))} <span class="text-[#7F7973]">&mdash; ${esc(formatDateFR(x.date, false))}${x.remis ? " (remis)" : ""}</span></li>`).join("")}</ul>
@@ -1011,6 +1115,211 @@ function clientDetailHtml(a) {
         }).join("") : `<p class="text-xs text-[#7F7973]">Aucune commande.</p>`}
       </div>
     </section>`;
+}
+
+// =============================================================
+// NOUVELLE COMMANDE saisie par l'atelier pour un client (onglet Clients)
+// Calculs : js/order-create.js. Même forme qu'une commande passée en boutique (planning, e-mails,
+// fidélité, « Mon compte »), marquée `creeeParAtelier`. Acceptée d'office, ou « En attente ».
+// =============================================================
+let focusBeforeCreate = null;
+let createSaving = false;
+const accountsNow = () => buildAccounts(state.orders, state.clients, state.loyalty);
+
+function openCreateModal(uid = "") {
+  const accounts = accountsNow();
+  const acct = uid ? accounts.find((a) => a.uid === uid) : null;
+  if ($("create-modal").classList.contains("hidden")) focusBeforeCreate = document.activeElement;
+  const day = tomorrowISO();
+  state.create = newOrderDraft(acct, day);
+  // Client sans compte déjà connu : on repart de son e-mail / nom (le compte n'existe pas côté Firebase)
+  if (acct && !isRealUid(acct.uid)) Object.assign(state.create, { mode: "nouveau", uid: "" });
+  state.create.lignes.push(lineFromProduct(null, day));
+  $("create-modal").classList.remove("hidden");
+  renderCreateModal();
+  const first = acct ? "[data-action='create-line'][data-field='id']" : "[data-action='create-client']";
+  $("create-modal-body").querySelector(first)?.focus();
+}
+
+function closeCreateModal() {
+  state.create = null;
+  $("create-modal").classList.add("hidden");
+  $("create-modal-body").innerHTML = "";
+  focusBeforeCreate?.focus?.();
+  focusBeforeCreate = null;
+}
+
+/** Reporte un champ d'une ligne dans le brouillon. */
+function applyCreateLine(el) {
+  const l = state.create?.lignes[Number(el.dataset.idx)];
+  if (!l) return;
+  const f = el.dataset.field;
+  if (f === "quantity") l.quantity = el.value === "" ? "" : Math.max(0, Math.min(CREATE_MAX_QTY, Math.floor(Number(el.value) || 0)));
+  else if (f === "prix") l.prix = el.value.replace(",", ".");
+  else if (f === "dateRetrait") l.dateRetrait = el.value;
+  else if (f === "id") {
+    const p = state.products.find((x) => x.id === el.value);
+    Object.assign(l, lineFromProduct(p, l.dateRetrait || state.create.dateDefaut), { quantity: l.quantity || 1 });
+  } else if (f === "parfum") applyParfum(l, state.products.find((x) => x.id === l.id), el.value);
+}
+
+function applyCreateClient(el) {
+  const d = state.create;
+  if (!d) return;
+  const f = el.dataset.field;
+  if (f === "mode") d.mode = el.value;
+  else if (f === "uid") {
+    const a = accountsNow().find((x) => x.uid === el.value);
+    d.uid = el.value;
+    d.email = a?.email || "";
+    d.nom = a?.nom || "";
+  } else if (f === "email") d.email = el.value;
+  else if (f === "nom") d.nom = el.value;
+}
+
+function renderCreateModal() {
+  const d = state.create;
+  if (!d) return;
+  const accounts = accountsNow().filter((a) => isRealUid(a.uid))
+    .sort((a, b) => (a.email || a.nom).localeCompare(b.email || b.nom, "fr"));
+  const inp = "px-2 py-1.5 text-sm border border-[#2C2A29]/30 bg-white focus:outline-none focus:border-[#2C2A29]";
+  const lbl = (t) => `<span class="block text-[10px] uppercase tracking-[0.15em] text-[#7F7973] mb-1">${t}</span>`;
+  const products = [...state.products].sort((a, b) => String(a.nom).localeCompare(String(b.nom), "fr"));
+  const stepBtn = (i, step, label) =>
+    `<button type="button" data-action="create-step" data-idx="${i}" data-step="${step}" class="w-8 h-8 border border-[#2C2A29]/30 hover:border-[#2C2A29] text-base leading-none" aria-label="${label}">${step > 0 ? "+" : "&minus;"}</button>`;
+
+  const clientBlock = d.mode === "compte" ? `
+      <label class="block">${lbl("Compte client")}
+        <select data-action="create-client" data-field="uid" class="${inp} w-full">
+          <option value="">Choisir un client…</option>
+          ${accounts.map((a) => `<option value="${esc(a.uid)}" ${a.uid === d.uid ? "selected" : ""}>${esc(a.email || "(sans e-mail)")}${a.nom ? ` — ${esc(a.nom)}` : ""}</option>`).join("")}
+        </select></label>
+      <p class="text-[11px] text-[#7F7973]">La commande apparaîtra dans « Mon compte » du client et comptera pour sa fidélité.</p>` : `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <label class="block">${lbl("E-mail du client")}
+          <input type="email" value="${esc(d.email)}" data-action="create-client" data-field="email" autocomplete="off" placeholder="client@exemple.fr" class="${inp} w-full" /></label>
+        <label class="block">${lbl("Nom")}
+          <input type="text" maxlength="120" value="${esc(d.nom)}" data-action="create-client" data-field="nom" autocomplete="off" placeholder="Ex : Mme Martin" class="${inp} w-full" /></label>
+      </div>
+      <p id="create-client-hint" class="text-[11px] text-[#7F7973]"></p>`;
+
+  const lignes = d.lignes.map((l, i) => {
+    const p = state.products.find((y) => y.id === l.id);
+    const pf = p ? productParfums(p) : [];
+    return `
+      <li class="p-3 space-y-2">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="flex-1 min-w-[12rem]">${lbl("Pâtisserie")}
+            <select data-action="create-line" data-idx="${i}" data-field="id" class="${inp} w-full">
+              <option value="">Choisir…</option>
+              ${products.map((x) => `<option value="${esc(x.id)}" ${x.id === l.id ? "selected" : ""}>${esc(x.nom)} — ${formatPrice(x.prix)}${isDraft(x) ? " (brouillon)" : !isOrderable(x) ? ` (${esc(normalizeStatut(x.statut).toLowerCase())})` : ""}</option>`).join("")}
+            </select></label>
+          ${pf.length ? `<label>${lbl("Parfum")}
+            <select data-action="create-line" data-idx="${i}" data-field="parfum" class="${inp}">
+              ${pf.map((y) => `<option value="${esc(y.nom)}" ${parfumKey(y.nom) === parfumKey(l.parfum) ? "selected" : ""}>${esc(y.nom)} — ${formatPrice(y.prix)}${y.dispo ? "" : " (épuisé)"}</option>`).join("")}
+            </select></label>` : ""}
+          <button type="button" data-action="create-remove" data-idx="${i}" class="text-[10px] uppercase tracking-[0.15em] underline text-red-700">Enlever</button>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div>${lbl("Quantité")}
+            <div class="flex items-center gap-1">
+              ${stepBtn(i, -1, "Une de moins")}
+              <input type="number" min="0" max="${CREATE_MAX_QTY}" step="1" inputmode="numeric" value="${esc(l.quantity)}" data-action="create-line" data-idx="${i}" data-field="quantity" class="${inp} w-14 text-center" aria-label="Quantité" />
+              ${stepBtn(i, 1, "Une de plus")}
+            </div></div>
+          <label>${lbl("Prix unitaire (€)")}
+            <input type="number" min="0" step="0.01" value="${esc(l.prix)}" data-action="create-line" data-idx="${i}" data-field="prix" class="${inp} w-24" /></label>
+          <label>${lbl("Retrait")}
+            <input type="date" value="${esc(l.dateRetrait)}" data-action="create-line" data-idx="${i}" data-field="dateRetrait" class="${inp}" /></label>
+          ${p ? `<span class="text-[11px] text-[#7F7973] pb-2">Préparation : ${esc(formatPrepDays(prepDays(p)))}</span>` : ""}
+        </div>
+      </li>`;
+  }).join("");
+
+  $("create-modal-body").innerHTML = `
+    <div class="space-y-1">
+      <h3 id="create-modal-title" class="font-serif text-2xl">Nouvelle commande</h3>
+      <p class="text-sm text-[#7F7973]">Commande prise par l'atelier (téléphone, boutique, message…) pour un client.</p>
+    </div>
+    <fieldset class="border border-[#2C2A29]/15 bg-white p-4 space-y-3">
+      <legend class="px-1 text-[11px] uppercase tracking-[0.18em]">Client</legend>
+      <div class="flex flex-wrap gap-4 text-sm">
+        <label class="flex items-center gap-2"><input type="radio" name="create-mode" value="compte" data-action="create-client" data-field="mode" ${d.mode === "compte" ? "checked" : ""} class="accent-[#2C2A29]" /> Client avec un compte</label>
+        <label class="flex items-center gap-2"><input type="radio" name="create-mode" value="nouveau" data-action="create-client" data-field="mode" ${d.mode === "nouveau" ? "checked" : ""} class="accent-[#2C2A29]" /> Client sans compte</label>
+      </div>
+      ${clientBlock}
+    </fieldset>
+    <ul class="border border-[#2C2A29]/15 bg-white divide-y divide-[#2C2A29]/10">${lignes || `<li class="p-3 text-xs text-[#7F7973]">Aucune pâtisserie pour l'instant.</li>`}</ul>
+    <button type="button" data-action="create-add" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">+ Ajouter une pâtisserie</button>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <label class="block sm:col-span-2">${lbl("Note sur la commande (facultatif)")}
+        <textarea rows="2" maxlength="2000" data-action="create-notes" placeholder="Ex : commandé par téléphone, bougies 30 ans" class="${inp} w-full">${esc(d.notes)}</textarea></label>
+      <label class="block">${lbl("Statut initial")}
+        <select data-action="create-statut" class="${inp} w-full">
+          ${CREATE_STATUTS.map((st) => `<option ${st === d.statut ? "selected" : ""}>${st}</option>`).join("")}
+        </select></label>
+    </div>
+    <div id="create-summary" aria-live="polite"></div>
+    <div class="flex flex-col-reverse sm:flex-row gap-3">
+      <button type="button" data-action="create-cancel" class="flex-1 px-4 py-3 border border-[#2C2A29] text-xs uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Annuler</button>
+      <button type="button" id="create-save-btn" data-action="create-save" class="flex-1 px-4 py-3 bg-[#2C2A29] text-[#FDFBF7] text-xs uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Créer la commande</button>
+    </div>`;
+  renderCreateSummary();
+}
+
+/** Récapitulatif (total, points, avertissements, erreurs) : mis à jour à chaque frappe. */
+function renderCreateSummary() {
+  const d = state.create;
+  const box = $("create-summary");
+  if (!d || !box) return;
+  const accounts = accountsNow();
+  const error = validateNewOrder(d, accounts);
+  const total = draftTotal(d);
+  const client = resolveClient(d, accounts);
+  const warns = draftWarnings(d, state.products, { closedOn: (iso) => Boolean(closureOn(iso, state.conges)) });
+  const hint = $("create-client-hint");
+  if (hint) {
+    hint.textContent = d.mode !== "nouveau" ? "" : client.linked
+      ? `Cet e-mail correspond au compte existant de ${client.userEmail} : la commande y sera rattachée (visible dans « Mon compte », fidélité comprise).`
+      : "Sans compte boutique, le client ne voit pas la commande en ligne ; avec un e-mail, il reçoit les e-mails de suivi (si les e-mails automatiques sont en place).";
+  }
+  const pts = pointsFor(total);
+  box.innerHTML = `
+    <div class="border border-[#2C2A29]/15 bg-white p-4 space-y-2 text-xs">
+      <p class="text-sm"><strong>Total : ${formatPrice(total)}</strong></p>
+      ${state.loyalty.actif && pts && client.userId ? `<p class="text-[#7F7973]">${d.statut === "Acceptée" ? "Rapporte" : "Rapportera à l'acceptation"} ${pts} pt${pts > 1 ? "s" : ""} de fidélité au client.</p>` : ""}
+      ${d.statut === "Acceptée" ? `<p class="text-[#7F7973]">Créée directement « Acceptée » : elle entre aussitôt dans le planning par jour.</p>` : `<p class="text-[#7F7973]">Créée « En attente » : à accepter ensuite dans l'onglet Commandes.</p>`}
+      ${warns.length ? `<ul class="list-disc pl-4 space-y-0.5 text-amber-800">${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+      ${error ? `<p class="text-red-700">${esc(error)}</p>` : ""}
+    </div>`;
+  const btn = $("create-save-btn");
+  if (btn) btn.disabled = Boolean(error) || createSaving;
+}
+
+async function saveCreate() {
+  const d = state.create;
+  if (!d || createSaving) return;
+  const accounts = accountsNow();
+  const r = buildNewOrder(d, accounts);
+  if (r.error) { renderCreateSummary(); return toast(r.error); }
+  const data = { ...r.order, createdAt: serverTimestamp(), ...(r.order.statut === "Acceptée" ? { accepteeLe: serverTimestamp() } : {}) };
+  createSaving = true;
+  renderCreateSummary();
+  try {
+    const ref = await addDoc(collection(db, "commandes"), data);
+    closeCreateModal();
+    toast(`Commande #${ref.id.slice(0, 8).toUpperCase()} créée : ${formatPrice(r.order.total)}`);
+    state.clientSel = orderAccountKey(r.order);
+    showTab("clients");
+    renderClients();
+    $("clients-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    console.error(err);
+    toast("Erreur lors de la création de la commande (règles Firestore déployées ?)");
+  } finally {
+    createSaving = false;
+    renderCreateSummary();
+  }
 }
 
 // =============================================================
@@ -1066,7 +1375,7 @@ function renderConges() {
       <p class="text-sm text-red-800"><strong>${conflicts.length} commande${conflicts.length > 1 ? "s" : ""} en cours ${conflicts.length > 1 ? "ont" : "a"} un retrait pendant vos congés</strong> (passée${conflicts.length > 1 ? "s" : ""} avant la fermeture). Modifiez la date ou prévenez le client.</p>
       <ul class="text-xs space-y-2">${conflicts.map(({ o, arts }) => `
         <li class="flex flex-wrap items-baseline justify-between gap-2 bg-white border border-red-100 p-3">
-          <span>#${esc(shortId(o))} &bull; ${esc(o.userEmail || "Client")} &bull; ${arts.map((a) => `${a.quantity} &times; ${esc(articleLabel(a))} le ${esc(formatDateFR(a.date, false))}`).join(", ")}</span>
+          <span>#${esc(shortId(o))} &bull; ${esc(clientLabel(o))} &bull; ${arts.map((a) => `${a.quantity} &times; ${esc(articleLabel(a))} le ${esc(formatDateFR(a.date, false))}`).join(", ")}</span>
           <button type="button" data-action="order-edit" data-id="${esc(o.id)}" class="text-[10px] uppercase tracking-[0.15em] underline">Modifier la commande</button>
         </li>`).join("")}</ul>
     </div>` : "";
@@ -2175,6 +2484,30 @@ document.addEventListener("click", (e) => {
     state.edit.ajouts.push({ id: "", nom: "", parfum: "", prix: "", quantity: 1, dateRetrait: o?.dateRetrait || todayISO() });
     renderEditModal();
     $("edit-modal-body").querySelector(`[data-action='edit-field'][data-kind='ajout'][data-idx='${state.edit.ajouts.length - 1}'][data-field='id']`)?.focus();
+  } else if (action === "create-open") {
+    openCreateModal(id || "");
+  } else if (action === "create-cancel") {
+    closeCreateModal();
+  } else if (action === "create-save") {
+    saveCreate();
+  } else if (action === "create-add" && state.create) {
+    const last = state.create.lignes.at(-1);
+    state.create.lignes.push(lineFromProduct(null, last?.dateRetrait || state.create.dateDefaut));
+    renderCreateModal();
+    $("create-modal-body").querySelector(`[data-action='create-line'][data-idx='${state.create.lignes.length - 1}'][data-field='id']`)?.focus();
+  } else if (action === "create-remove" && state.create) {
+    state.create.lignes.splice(Number(el.dataset.idx), 1);
+    renderCreateModal();
+  } else if (action === "create-step" && state.create) {
+    const l = state.create.lignes[Number(el.dataset.idx)];
+    if (l) l.quantity = Math.max(0, Math.min(CREATE_MAX_QTY, (Number(l.quantity) || 0) + Number(el.dataset.step)));
+    renderCreateModal();
+    $("create-modal-body").querySelector(`[data-action='create-step'][data-idx='${el.dataset.idx}'][data-step='${el.dataset.step}']`)?.focus();
+  } else if (action === "tabs-move") {
+    saveTabOrder(moveTab(state.tabOrder, el.dataset.tab, Number(el.dataset.step)));
+    $("tabs-order-list").querySelector(`[data-action='tabs-move'][data-tab='${el.dataset.tab}'][data-step='${el.dataset.step}']:not([disabled])`)?.focus();
+  } else if (action === "tabs-reset") {
+    if (!sameOrder(state.tabOrder, DEFAULT_TAB_ORDER)) saveTabOrder(DEFAULT_TAB_ORDER);
   } else if (action === "client-open") {
     state.clientSel = id;
     showTab("clients");
@@ -2272,6 +2605,18 @@ document.addEventListener("change", (e) => {
   } else if (action === "edit-remise" && state.edit) {
     state.edit.garderRemise = !el.checked;
     renderEditSummary();
+  } else if (action === "create-line" && state.create) {
+    // Listes et dates : on redessine (parfums proposés, prix) ; les champs texte sont déjà pris à la frappe
+    if (el.tagName === "SELECT" || el.type === "date") { applyCreateLine(el); renderCreateModal(); }
+  } else if (action === "create-client" && state.create) {
+    if (el.tagName === "SELECT" || el.type === "radio") {
+      applyCreateClient(el);
+      renderCreateModal();
+      $("create-modal-body").querySelector(`[data-action='create-client'][data-field='${el.type === "radio" ? (state.create.mode === "compte" ? "uid" : "email") : el.dataset.field}']`)?.focus();
+    }
+  } else if (action === "create-statut" && state.create) {
+    state.create.statut = el.value;
+    renderCreateSummary();
   } else if (action === "clients-sort") {
     state.clientsSort = el.value;
     renderClients();
@@ -2301,6 +2646,14 @@ document.addEventListener("input", (e) => {
     if (ef.dataset.action === "edit-motif") state.edit.motif = ef.value;
     else if (ef.tagName === "INPUT" && ef.type !== "date") applyEditField(ef);
     renderEditSummary();
+  }
+  // Nouvelle commande : saisie gardée en mémoire, récapitulatif mis à jour sans redessiner les champs
+  const cf = e.target.closest("[data-action='create-line'], [data-action='create-client'], [data-action='create-notes']");
+  if (cf && state.create) {
+    if (cf.dataset.action === "create-notes") state.create.notes = cf.value;
+    else if (cf.dataset.action === "create-client" && cf.tagName === "INPUT" && cf.type !== "radio") applyCreateClient(cf);
+    else if (cf.dataset.action === "create-line" && cf.tagName === "INPUT" && cf.type !== "date") applyCreateLine(cf);
+    renderCreateSummary();
   }
   if (e.target.id === "clients-search") { state.clientsSearch = e.target.value; renderClients(); }
 });
@@ -2559,6 +2912,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("price-modal").classList.contains("hidden")) closePriceModal();
   if (e.key === "Escape" && pickup) closePickupModal();
   if (e.key === "Escape" && state.edit) closeEditModal();
+  if (e.key === "Escape" && state.create) closeCreateModal();
 });
 
 // =============================================================

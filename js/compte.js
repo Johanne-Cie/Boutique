@@ -138,7 +138,7 @@ function renderOrders() {
         <div class="flex flex-wrap items-start justify-between gap-3 border-b border-[#2C2A29]/10 pb-3">
           <div>
             <p class="text-sm font-medium">Commande #${esc(o.id.slice(0, 8).toUpperCase())}</p>
-            <p class="text-[11px] text-[#7F7973] mt-0.5">Passée le ${esc(placed)}</p>
+            <p class="text-[11px] text-[#7F7973] mt-0.5">${o.creeeParAtelier ? "Enregistrée par la maison" : "Passée"} le ${esc(placed)}</p>
           </div>
           <div class="text-right space-y-1.5">
             <span class="inline-block text-[11px] px-2 py-0.5 border ${st.cls}">${st.label}</span>
