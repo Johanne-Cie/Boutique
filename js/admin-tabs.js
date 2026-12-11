@@ -3,7 +3,7 @@
 // et mis en cache dans le navigateur pour éviter un saut d'affichage au chargement.
 // Calcul pur : admin.js applique l'ordre à la barre d'onglets.
 
-export const DEFAULT_TAB_ORDER = ["commandes", "clients", "conges", "patisseries", "categories", "couts", "parametres"];
+export const DEFAULT_TAB_ORDER = ["commandes", "clients", "conges", "patisseries", "categories", "couts", "compta", "parametres"];
 export const TAB_ORDER_CACHE_KEY = "johanne_admin_onglets";
 
 /**

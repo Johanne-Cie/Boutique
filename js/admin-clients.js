@@ -49,6 +49,8 @@ export function buildAccounts(orders, clients, loyalty) {
         ...a,
         sansCompte: /^(email|nom):/.test(a.uid),  // client sans compte boutique (commande saisie par l'atelier)
         nbCommandes: a.orders.length,
+        nbValides: valides.length,                // commandes ni refusées ni annulées
+        derniereValide: valides.length ? millis(valides[0]) : 0,
         nbEnCours: a.orders.filter(isOrderOpen).length,
         depense: Math.round(valides.reduce((s, o) => s + (Number(o.total) || 0), 0) * 100) / 100,
         derniereCommande: a.orders.length ? millis(a.orders[0]) : 0,
@@ -64,10 +66,74 @@ export const ACCOUNT_SORTS = {
   email: { label: "E-mail (A → Z)", fn: (a, b) => a.email.localeCompare(b.email, "fr") }
 };
 
-export function filterAccounts(list, search, sort = "recent") {
+/**
+ * Recherche + tri. Avec `hidden` (Map des clients masqués, voir normalizeHidden), les comptes masqués
+ * sont retirés de la liste, sauf si `showHidden`.
+ */
+export function filterAccounts(list, search, sort = "recent", { hidden = null, showHidden = false } = {}) {
   const q = String(search || "").trim().toLocaleLowerCase("fr");
-  const out = q ? list.filter((a) => `${a.email} ${a.nom}`.toLocaleLowerCase("fr").includes(q)) : [...list];
+  let out = q ? list.filter((a) => `${a.email} ${a.nom}`.toLocaleLowerCase("fr").includes(q)) : [...list];
+  if (hidden && !showHidden) out = out.filter((a) => !isAccountHidden(a, hidden));
   return out.sort(ACCOUNT_SORTS[sort]?.fn || ACCOUNT_SORTS.recent.fn);
+}
+
+// ---------- Clients masqués ----------
+// Stockés dans parametres/admin = { clientsMasques: [{ id, le }] } (privé : admin seul ; `id` = clé du
+// compte, uid ou « email:… » / « nom:… » pour un client sans compte ; `le` = date du masquage en ms).
+// Un client masqué qui passe une NOUVELLE commande après son masquage réapparaît de lui-même.
+
+/** Map id → date de masquage (ms), à partir de la valeur Firestore. */
+export function normalizeHidden(raw) {
+  const map = new Map();
+  for (const e of Array.isArray(raw) ? raw : []) {
+    const id = typeof e === "string" ? e : e?.id;
+    if (typeof id === "string" && id) map.set(id, Number(e?.le) || 0);
+  }
+  return map;
+}
+
+/** Valeur à enregistrer dans Firestore. */
+export const serializeHidden = (map) => [...map].map(([id, le]) => ({ id, le }));
+
+/** Masqué = dans la liste, et aucune commande passée depuis le masquage. */
+export function isAccountHidden(a, hidden) {
+  if (!hidden?.has(a.uid)) return false;
+  const le = hidden.get(a.uid);
+  return !(le && a.derniereCommande > le);
+}
+
+/** Masque (ou ré-affiche si `hide` = false) une liste de comptes ; renvoie une nouvelle Map. */
+export function setHidden(hidden, ids, hide = true, now = Date.now()) {
+  const out = new Map(hidden || []);
+  for (const id of ids) { if (hide) out.set(id, now); else out.delete(id); }
+  return out;
+}
+
+/** Nettoyage : retire de la liste les clients réapparus (nouvelle commande). Un id inconnu est gardé (profils pas encore lus). */
+export function pruneHidden(hidden, accounts) {
+  const byId = new Map(accounts.map((a) => [a.uid, a]));
+  const out = new Map();
+  for (const [id, le] of hidden || []) {
+    const a = byId.get(id);
+    if (!a || isAccountHidden(a, hidden)) out.set(id, le);
+  }
+  return out;
+}
+
+const MOIS_MS = 30.44 * 86400000;
+
+/**
+ * Comptes inactifs à masquer en lot (jamais masqués, sans commande en cours) :
+ * - `jamais` : aucune commande valable (jamais commandé, ou seulement des commandes refusées / annulées) ;
+ * - `uneAncienne` : une seule commande valable, passée il y a plus de `mois` mois.
+ */
+export function inactiveAccounts(accounts, hidden, { jamais = true, uneAncienne = true, mois = 12 } = {}, now = Date.now()) {
+  const limite = now - Math.max(1, Number(mois) || 12) * MOIS_MS;
+  return accounts.filter((a) => {
+    if (isAccountHidden(a, hidden) || a.nbEnCours) return false;
+    if (jamais && a.nbValides === 0) return true;
+    return uneAncienne && a.nbValides === 1 && a.derniereValide > 0 && a.derniereValide < limite;
+  });
 }
 
 /** Mouvements de points, commande par commande (du plus récent au plus ancien). */

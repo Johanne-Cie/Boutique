@@ -25,7 +25,13 @@ import {
 } from "./costs.js";
 import { normalizeLoyalty, DEFAULT_LOYALTY, pointsFor } from "./loyalty.js";
 import { draftFromOrder, editedArticles, editedTotals, describeChanges, validateDraft, buildOrderUpdate, MAX_QTY } from "./order-edit.js";
-import { buildAccounts, filterAccounts, loyaltyLedger, ACCOUNT_SORTS, orderAccountKey } from "./admin-clients.js";
+import {
+  buildAccounts, filterAccounts, loyaltyLedger, ACCOUNT_SORTS, orderAccountKey,
+  normalizeHidden, serializeHidden, isAccountHidden, setHidden, pruneHidden, inactiveAccounts
+} from "./admin-clients.js";
+import {
+  GRANULARITES, MONTANTS, DATES_REF, saleLines, totals, byPeriod, byProduct, yearsOf, inYear, toCSV, barChartSVG
+} from "./compta.js";
 import { normalizeConges, closureOn, orderBlock, periodLabel, periodDays } from "./conges.js";
 import { createOrderWatcher, showAlert, mountNotifOptIn, notifPermission, orderNumber } from "./web-notify.js";
 import {
@@ -60,6 +66,10 @@ const state = {
   clientsSearch: "",
   clientsSort: "recent",
   clientSel: null,                            // compte dont la fiche est ouverte (uid)
+  hiddenClients: new Map(),                   // clients masqués : id → date du masquage (parametres/admin.clientsMasques)
+  clientsShowHidden: false,                   // « Afficher les clients masqués »
+  clientsBulk: null,                          // panneau « Masquer les inactifs » : { jamais, uneAncienne, mois }
+  compta: { gran: "mois", montant: "ca", annee: null, dateRef: "retrait", attente: false }, // onglet Comptabilité (null = année en cours)
   edit: null,                                 // modification de commande en cours (voir js/order-edit.js)
   create: null,                               // nouvelle commande saisie par l'atelier (voir js/order-create.js)
   tabOrder: [...DEFAULT_TAB_ORDER],           // ordre des onglets (parametres/admin, privé ; voir js/admin-tabs.js)
@@ -157,7 +167,7 @@ function startListeners() {
   };
   unsubscribers.push(
     onSnapshot(collection(db, "categories"), handle("categories", () => { renderCategories(); renderProductForm(); renderProducts(); renderCosts(); })),
-    onSnapshot(collection(db, "patisseries"), handle("products", () => { renderCategories(); renderProducts(); renderCosts(); renderFormTags(); })),
+    onSnapshot(collection(db, "patisseries"), handle("products", () => { renderCategories(); renderProducts(); renderCosts(); renderFormTags(); renderCompta(); })),
     onSnapshot(
       collection(db, "couts"),
       (snap) => {
@@ -165,6 +175,7 @@ function startListeners() {
         $("costs-error").classList.add("hidden");
         renderCosts();
         renderProducts();
+        renderCompta();
       },
       (err) => { console.error(err); $("costs-error").classList.remove("hidden"); }
     ),
@@ -196,6 +207,7 @@ function startListeners() {
         renderOrders();
         renderClients();
         renderConges();
+        renderCompta();
         if (state.edit) renderEditSummary();
         if (state.create) renderCreateSummary();
         if (!snap.metadata.hasPendingWrites) alertAdmin(watchAdminOrders(state.orders));
@@ -227,7 +239,9 @@ function startListeners() {
     onSnapshot(doc(db, "parametres", "admin"), (snap) => {
       const order = normalizeTabOrder(snap.data()?.ordreOnglets);
       if (!sameOrder(order, state.tabOrder)) setTabOrder(order);
-    }, (err) => console.warn("Ordre des onglets :", err))
+      state.hiddenClients = normalizeHidden(snap.data()?.clientsMasques);
+      renderClients();
+    }, (err) => console.warn("Réglages de l'administration (onglets, clients masqués) :", err))
   );
 }
 
@@ -1008,42 +1022,117 @@ const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString("fr-FR", { day: "n
 
 function renderClients() {
   const accounts = buildAccounts(state.orders, state.clients, state.loyalty);
-  $("clients-count").textContent = accounts.length ? `(${accounts.length})` : "";
-  $("clients-count").classList.toggle("hidden", !accounts.length);
+  const hidden = state.hiddenClients;
+  const isHidden = (a) => isAccountHidden(a, hidden);
+  const nbHidden = accounts.filter(isHidden).length;
+  if (!nbHidden) state.clientsShowHidden = false;
+  const nbVisible = accounts.length - nbHidden;
+  $("clients-count").textContent = nbVisible ? `(${nbVisible})` : "";
+  $("clients-count").classList.toggle("hidden", !nbVisible);
+
+  // Barre « Afficher les clients masqués »
+  $("clients-hidden-bar").classList.toggle("hidden", !nbHidden);
+  $("clients-show-hidden").checked = state.clientsShowHidden;
+  $("clients-hidden-count").textContent = `(${nbHidden})`;
+  const q = state.clientsSearch.trim();
+  const hiddenMatches = q && !state.clientsShowHidden
+    ? filterAccounts(accounts, q, state.clientsSort).filter(isHidden).length : 0;
+  $("clients-hidden-hint").textContent = hiddenMatches
+    ? `${hiddenMatches} client${hiddenMatches > 1 ? "s" : ""} masqué${hiddenMatches > 1 ? "s" : ""} correspond${hiddenMatches > 1 ? "ent" : ""} aussi à la recherche.` : "";
+
+  renderClientsBulk(accounts);
 
   const sel = state.clientSel && accounts.find((a) => a.uid === state.clientSel);
   $("clients-detail").classList.toggle("hidden", !sel);
-  $("clients-detail").innerHTML = sel ? clientDetailHtml(sel) : "";
+  $("clients-detail").innerHTML = sel ? clientDetailHtml(sel, isHidden(sel)) : "";
 
-  const list = filterAccounts(accounts, state.clientsSearch, state.clientsSort);
+  const list = filterAccounts(accounts, state.clientsSearch, state.clientsSort, { hidden, showHidden: state.clientsShowHidden });
   const loyaltyOn = state.loyalty.actif;
   if (!accounts.length) {
     $("clients-list").innerHTML = `<p class="text-xs text-[#7F7973]">Aucun compte pour le moment.</p>`;
     return;
   }
-  $("clients-list").innerHTML = !list.length ? `<p class="text-xs text-[#7F7973]">Aucun compte ne correspond à la recherche.</p>` : `
+  const emptyMsg = q ? "Aucun compte ne correspond à la recherche." : "Tous les clients sont masqués. Cochez « Afficher les clients masqués » pour les voir.";
+  const smallBtn = "px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors";
+  $("clients-list").innerHTML = !list.length ? `<p class="text-xs text-[#7F7973]">${emptyMsg}</p>` : `
     <div class="overflow-x-auto border border-[#2C2A29]/15 bg-white">
       <table class="w-full text-xs">
         <thead class="text-[10px] uppercase tracking-[0.15em] text-[#7F7973] border-b border-[#2C2A29]/15">
           <tr><th class="text-left p-3">Client</th><th class="text-right p-3">Commandes</th><th class="text-right p-3">Dépensé</th><th class="text-right p-3">Fidélité</th><th class="text-left p-3">Dernière commande</th><th class="p-3"></th></tr>
         </thead>
         <tbody class="divide-y divide-[#2C2A29]/10">
-          ${list.map((a) => `
-            <tr class="${a.uid === state.clientSel ? "bg-[#FDFBF7]" : ""}">
-              <td class="p-3"><span class="font-medium">${esc(a.email || a.nom || "(e-mail inconnu)")}</span>${a.nom && a.email ? `<span class="block text-[#7F7973]">${esc(a.nom)}</span>` : ""}${a.sansCompte ? `<span class="block text-[10px] uppercase tracking-[0.12em] text-[#7F7973]">Sans compte boutique</span>` : ""}</td>
+          ${list.map((a) => {
+            const h = isHidden(a);
+            return `
+            <tr class="${a.uid === state.clientSel ? "bg-[#FDFBF7]" : ""} ${h ? "clients-row-hidden" : ""}">
+              <td class="p-3"><span class="font-medium">${esc(a.email || a.nom || "(e-mail inconnu)")}</span>${a.nom && a.email ? `<span class="block text-[#7F7973]">${esc(a.nom)}</span>` : ""}${a.sansCompte ? `<span class="block text-[10px] uppercase tracking-[0.12em] text-[#7F7973]">Sans compte boutique</span>` : ""}${h ? `<span class="inline-block mt-1 text-[10px] uppercase tracking-[0.12em] border border-[#2C2A29]/30 px-1.5 py-0.5 text-[#7F7973]">Masqué${hidden.get(a.uid) ? ` le ${esc(fmtDate(hidden.get(a.uid)))}` : ""}</span>` : ""}</td>
               <td class="p-3 text-right">${a.nbCommandes}${a.nbEnCours ? `<span class="block text-[#7F7973]">${a.nbEnCours} en cours</span>` : ""}</td>
               <td class="p-3 text-right">${formatPrice(a.depense)}</td>
               <td class="p-3 text-right"><strong>${a.fidelite.solde} pt${a.fidelite.solde > 1 ? "s" : ""}</strong>${a.fidelite.enAttente ? `<span class="block text-[#7F7973]">+${a.fidelite.enAttente} à venir</span>` : ""}${loyaltyOn ? "" : `<span class="block text-[#7F7973]">programme inactif</span>`}</td>
               <td class="p-3">${a.derniereCommande ? esc(fmtDate(a.derniereCommande)) : `<span class="text-[#7F7973]">Aucune</span>`}</td>
-              <td class="p-3 text-right whitespace-nowrap"><button type="button" data-action="client-open" data-id="${esc(a.uid)}" class="px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Voir</button>
-                <button type="button" data-action="create-open" data-id="${esc(a.uid)}" class="ml-1 px-3 py-1.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.12em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors" title="Créer une commande pour ${esc(a.email || a.nom)}">+ Commande</button></td>
-            </tr>`).join("")}
+              <td class="p-3 text-right whitespace-nowrap"><button type="button" data-action="client-open" data-id="${esc(a.uid)}" class="${smallBtn}">Voir</button>
+                <button type="button" data-action="create-open" data-id="${esc(a.uid)}" class="ml-1 ${smallBtn}" title="Créer une commande pour ${esc(a.email || a.nom)}">+ Commande</button>
+                <button type="button" data-action="${h ? "client-unhide" : "client-hide"}" data-id="${esc(a.uid)}" class="ml-2 text-[10px] uppercase tracking-[0.12em] underline text-[#7F7973] hover:text-[#2C2A29]" title="${h ? "Remettre ce client dans la liste" : "Retirer ce client de la liste (il reste consultable via « Afficher les clients masqués »)"}">${h ? "Ré-afficher" : "Masquer"}</button></td>
+            </tr>`;
+          }).join("")}
         </tbody>
       </table>
     </div>`;
 }
 
-function clientDetailHtml(a) {
+// ---------- Clients masqués (parametres/admin.clientsMasques, voir js/admin-clients.js) ----------
+function writeHiddenClients(next, okMsg) {
+  const clean = pruneHidden(next, accountsNow());
+  state.hiddenClients = clean;
+  renderClients();
+  run(() => setDoc(doc(db, "parametres", "admin"), { clientsMasques: serializeHidden(clean), updatedAt: serverTimestamp() }, { merge: true }),
+    okMsg, "Erreur d'enregistrement des clients masqués (règles Firestore déployées ?)");
+}
+
+function hideClients(ids, hide) {
+  if (!ids.length) return;
+  if (hide && !state.clientsShowHidden && ids.includes(state.clientSel)) state.clientSel = null;
+  const n = ids.length;
+  writeHiddenClients(setHidden(state.hiddenClients, ids, hide),
+    hide ? `${n} client${n > 1 ? "s" : ""} masqué${n > 1 ? "s" : ""}` : `Client ré-affiché`);
+}
+
+function renderClientsBulk(accounts) {
+  const box = $("clients-bulk");
+  const b = state.clientsBulk;
+  box.classList.toggle("hidden", !b);
+  if (!b) { box.innerHTML = ""; return; }
+  const hidden = state.hiddenClients;
+  const nJamais = inactiveAccounts(accounts, hidden, { jamais: true, uneAncienne: false }).length;
+  const nAncienne = inactiveAccounts(accounts, hidden, { jamais: false, uneAncienne: true, mois: b.mois }).length;
+  const cibles = inactiveAccounts(accounts, hidden, b);
+  const noms = cibles.slice(0, 8).map((a) => esc(a.email || a.nom || "(e-mail inconnu)"));
+  box.innerHTML = `
+    <section class="border border-[#2C2A29] bg-white p-5 sm:p-6 space-y-4" aria-labelledby="clients-bulk-title">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 id="clients-bulk-title" class="font-serif text-xl">Masquer les clients inactifs</h3>
+          <p class="text-xs text-[#7F7973] mt-1 max-w-2xl leading-relaxed">Les clients masqués disparaissent de la liste, sans rien supprimer : ils restent consultables avec « Afficher les clients masqués », et réapparaissent d'eux-mêmes s'ils commandent de nouveau. Un client qui a une commande en cours n'est jamais masqué en lot.</p>
+        </div>
+        <button type="button" data-action="clients-bulk-close" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Fermer</button>
+      </div>
+      <div class="space-y-3 text-sm">
+        <label class="flex items-start gap-3"><input type="checkbox" data-action="clients-bulk-field" data-field="jamais" ${b.jamais ? "checked" : ""} class="w-4 h-4 mt-0.5 accent-[#2C2A29]" />
+          <span>N'a jamais commandé <span class="text-[#7F7973]">(${nJamais})</span><span class="block text-xs text-[#7F7973]">Ou seulement des commandes refusées / annulées.</span></span></label>
+        <label class="flex flex-wrap items-center gap-3"><input type="checkbox" data-action="clients-bulk-field" data-field="uneAncienne" ${b.uneAncienne ? "checked" : ""} class="w-4 h-4 accent-[#2C2A29]" />
+          <span>Une seule commande, il y a plus de</span>
+          <input type="number" min="1" max="120" step="1" value="${esc(b.mois)}" data-action="clients-bulk-field" data-field="mois" aria-label="Nombre de mois" class="w-20 px-2 py-1 text-sm border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]" />
+          <span>mois <span class="text-[#7F7973]">(${nAncienne})</span></span></label>
+      </div>
+      <p class="text-xs text-[#7F7973]">${cibles.length ? `Concernés : ${noms.join(", ")}${cibles.length > noms.length ? ` et ${cibles.length - noms.length} autre${cibles.length - noms.length > 1 ? "s" : ""}` : ""}.` : "Aucun client ne correspond à ces critères."}</p>
+      <div class="flex flex-wrap gap-3">
+        <button type="button" data-action="clients-bulk-apply" ${cibles.length ? "" : "disabled"} class="px-5 py-2.5 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Masquer ${cibles.length} client${cibles.length > 1 ? "s" : ""}</button>
+        <button type="button" data-action="clients-bulk-close" class="px-5 py-2.5 border border-[#2C2A29] text-[11px] uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">Annuler</button>
+      </div>
+    </section>`;
+}
+
+function clientDetailHtml(a, masque = false) {
   const f = a.fidelite;
   const cfg = state.loyalty;
   const next = cfg.paliers.find((p) => p.points > f.solde);
@@ -1058,12 +1147,14 @@ function clientDetailHtml(a) {
         <div>
           <span class="text-[10px] uppercase tracking-[0.2em] text-[#7F7973]">Compte client</span>
           <h3 id="client-detail-title" class="font-serif text-2xl break-all">${esc(a.email || a.nom || "(e-mail inconnu)")}</h3>
+          ${masque ? `<p class="text-xs text-[#7F7973] mt-1">Client masqué de la liste${state.hiddenClients.get(a.uid) ? ` le ${esc(fmtDate(state.hiddenClients.get(a.uid)))}` : ""} : il réapparaîtra s'il commande de nouveau.</p>` : ""}
           ${a.sansCompte ? `<p class="text-xs text-amber-800 mt-1">Client sans compte boutique : commandes saisies par l'atelier, invisibles dans « Mon compte » tant qu'il ne commande pas avec un compte à cette adresse.</p>` : ""}
           <p class="text-xs text-[#7F7973] mt-1">${[a.nom && a.email && esc(a.nom), a.inscritLe && `Inscrit le ${esc(fmtDate(a.inscritLe))}`, a.derniereVisite && `dernière visite le ${esc(fmtDate(a.derniereVisite))}`].filter(Boolean).join(" &bull; ") || (a.sansCompte ? "" : "Profil non renseigné (pas de visite depuis la mise en place des profils)")}</p>
           ${favs.length ? `<p class="text-xs text-[#7F7973] mt-1">♥ Favoris : ${favs.map(esc).join(", ")}</p>` : ""}
         </div>
         <div class="flex items-center gap-4">
           <button type="button" data-action="create-open" data-id="${esc(a.uid)}" class="px-4 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors">+ Créer une commande</button>
+          <button type="button" data-action="${masque ? "client-unhide" : "client-hide"}" data-id="${esc(a.uid)}" class="px-4 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors">${masque ? "Ré-afficher dans la liste" : "Masquer de la liste"}</button>
           <button type="button" data-action="client-close" class="text-[11px] uppercase tracking-[0.15em] underline text-[#7F7973] hover:text-[#2C2A29]">Fermer</button>
         </div>
       </div>
@@ -2516,6 +2607,28 @@ document.addEventListener("click", (e) => {
   } else if (action === "client-close") {
     state.clientSel = null;
     renderClients();
+  } else if (action === "client-hide") {
+    hideClients([id], true);
+  } else if (action === "client-unhide") {
+    hideClients([id], false);
+  } else if (action === "clients-bulk-open") {
+    state.clientsBulk = state.clientsBulk ? null : { jamais: true, uneAncienne: true, mois: 12 };
+    renderClients();
+    if (state.clientsBulk) $("clients-bulk").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else if (action === "clients-bulk-close") {
+    state.clientsBulk = null;
+    renderClients();
+  } else if (action === "clients-bulk-apply" && state.clientsBulk) {
+    const cibles = inactiveAccounts(accountsNow(), state.hiddenClients, state.clientsBulk);
+    if (cibles.length && confirm(`Masquer ${cibles.length} client${cibles.length > 1 ? "s" : ""} de la liste ?\n(Rien n'est supprimé : « Afficher les clients masqués » les montre à nouveau.)`)) {
+      state.clientsBulk = null;
+      hideClients(cibles.map((a) => a.uid), true);
+    }
+  } else if (action === "compta-gran" || action === "compta-montant") {
+    state.compta[action === "compta-gran" ? "gran" : "montant"] = el.dataset.value;
+    renderCompta();
+  } else if (action === "compta-csv") {
+    exportComptaCSV();
   } else if (action === "order-goto") {
     state.orderView = "commande";
     state.orderFilter = "TOUTES";
@@ -2620,6 +2733,22 @@ document.addEventListener("change", (e) => {
   } else if (action === "clients-sort") {
     state.clientsSort = el.value;
     renderClients();
+  } else if (action === "clients-show-hidden") {
+    state.clientsShowHidden = el.checked;
+    renderClients();
+  } else if (action === "clients-bulk-field" && state.clientsBulk) {
+    const f = el.dataset.field;
+    state.clientsBulk[f] = f === "mois" ? Math.max(1, Math.min(120, Math.round(Number(el.value)) || 12)) : el.checked;
+    renderClients();
+  } else if (action === "compta-annee") {
+    state.compta.annee = el.value;
+    renderCompta();
+  } else if (action === "compta-dateref") {
+    state.compta.dateRef = el.value;
+    renderCompta();
+  } else if (action === "compta-attente") {
+    state.compta.attente = el.checked;
+    renderCompta();
   } else if (action === "loy-palier") {
     const d = loyaltyDraft()[Number(el.dataset.idx)];
     if (d) d[el.dataset.field] = el.value;
@@ -3010,3 +3139,147 @@ $("shop-form").addEventListener("submit", (e) => {
 });
 
 renderSettings();
+
+// =============================================================
+// COMPTABILITÉ (privé) : ventes au global, par semaine, mois ou année,
+// en chiffre d'affaires ou sans le coût de revient. Calculs : js/compta.js.
+// =============================================================
+const segButtons = (box, list, current, action) => {
+  $(box).innerHTML = list.map((x) => `<button type="button" data-action="${action}" data-value="${x.id}" aria-pressed="${x.id === current}" class="seg-btn px-3 py-2 ${x.id === current ? "is-active" : ""}">${esc(x.label)}</button>`).join("");
+};
+
+function comptaScope() {
+  const c = state.compta;
+  const all = saleLines(state.orders, state.couts, { dateRef: c.dateRef, inclureEnAttente: c.attente });
+  const years = yearsOf(all);
+  // Année en cours par défaut (choisie une fois les commandes chargées)
+  if (c.annee === null && all.length) {
+    const y = String(new Date().getFullYear());
+    c.annee = years.includes(y) ? y : "";
+  }
+  return { all, years, lines: inYear(all, c.annee || "") };
+}
+
+function renderCompta() {
+  if (!$("tab-compta")) return;
+  const c = state.compta;
+  segButtons("compta-gran", GRANULARITES, c.gran, "compta-gran");
+  segButtons("compta-montant", MONTANTS, c.montant, "compta-montant");
+  $("compta-dateref").innerHTML = DATES_REF.map((d) => `<option value="${d.id}" ${d.id === c.dateRef ? "selected" : ""}>${esc(d.label.toLowerCase())}</option>`).join("");
+  $("compta-attente").checked = c.attente;
+
+  const { all, years, lines } = comptaScope();
+  const yearList = c.annee && !years.includes(c.annee) ? [c.annee, ...years] : years;
+  $("compta-annee").innerHTML = `<option value="">Toutes les années</option>` +
+    yearList.map((y) => `<option value="${y}" ${y === c.annee ? "selected" : ""}>${y}</option>`).join("");
+
+  if (!all.length) {
+    $("compta-summary").innerHTML = "";
+    $("compta-warning").classList.add("hidden");
+    $("compta-chart-wrap").classList.add("hidden");
+    $("compta-table").innerHTML = `<p class="text-xs text-[#7F7973]">Aucune vente pour le moment : les commandes acceptées apparaîtront ici.</p>`;
+    $("compta-products").innerHTML = "";
+    $("compta-products-scope").textContent = "";
+    return;
+  }
+
+  const key = c.montant === "marge" ? "marge" : "ca";
+  const t = totals(lines);
+  const hl = (k) => (k === key ? "border-[#2C2A29] border-2" : "");
+  const tileHL = (k, label, value, sub) => tile(label, value, sub).replace("border border-[#2C2A29]/15", `border ${hl(k) || "border-[#2C2A29]/15"}`);
+  $("compta-summary").innerHTML =
+    tileHL("ca", "Chiffre d'affaires", eur(t.ca), `${t.nbCommandes} commande${t.nbCommandes > 1 ? "s" : ""} · panier moyen ${eur(t.panierMoyen)}`) +
+    tile("Coût de revient", eur(t.cout), t.ca > 0 ? `${formatPct((t.cout / t.ca) * 100)} du chiffre d'affaires` : "") +
+    tileHL("marge", "Sans le coût de revient", `<span class="${t.marge < 0 ? "text-red-700" : ""}">${eur(t.marge)}</span>`, t.margePct == null ? "" : `marge brute ${formatPct(t.margePct)}`) +
+    tile("Articles vendus", String(t.nbArticles), c.annee ? `en ${esc(c.annee)}` : "toutes années");
+
+  // Avertissements sur les coûts
+  const warn = [];
+  if (t.caSansCout > 0) warn.push(`<strong>${eur(t.caSansCout)}</strong> de ventes concernent des pâtisseries sans prix de revient : leur coût compte pour 0, le montant « sans le coût de revient » est donc surestimé. Renseignez-les dans l'onglet « Prix de revient ».`);
+  if (t.caCoutEstime > 0) warn.push(`${eur(t.caCoutEstime)} de ventes sont antérieures au premier prix de revient saisi de la pâtisserie : ce premier relevé est utilisé.`);
+  $("compta-warning").innerHTML = warn.join("<br>");
+  $("compta-warning").classList.toggle("hidden", !warn.length);
+
+  // Graphique : périodes choisies (vue « Global » : évolution mois par mois)
+  const chartGran = c.gran === "global" ? (c.annee ? "mois" : (years.length > 1 ? "annee" : "mois")) : c.gran;
+  let series = byPeriod(lines, chartGran, { fill: true });
+  const cut = chartGran === "semaine" && series.length > 53;
+  if (cut) series = series.slice(-53);
+  const montantLabel = c.montant === "marge" ? "Sans le coût de revient" : "Chiffre d'affaires";
+  const granLabel = { semaine: "par semaine", mois: "par mois", annee: "par année" }[chartGran];
+  $("compta-chart-wrap").classList.toggle("hidden", !series.length);
+  $("compta-chart-title").innerHTML = `${montantLabel} ${granLabel}${cut ? ` <span class="font-sans text-xs text-[#7F7973]">(53 dernières semaines)</span>` : ""}`;
+  const fmtAxis = (v) => (Math.abs(v) >= 1000 ? `${formatNum(v / 1000, Math.abs(v) >= 10000 ? 0 : 1)} k€` : `${formatNum(v, 0)} €`);
+  $("compta-chart").innerHTML = barChartSVG(series.map((p) => ({ label: p.label, court: p.court, v: p[key] })),
+    { fmt: eur, fmtAxis, label: `${montantLabel} ${granLabel}`, esc });
+
+  // Tableau par période (la plus récente en haut) + total
+  const th = (k, label) => `<th class="p-3 font-normal text-right ${k === key ? "text-[#2C2A29] font-medium" : ""}">${label}</th>`;
+  const row = (p, total = false) => `
+    <tr class="${total ? "border-t-2 border-[#2C2A29]/40 font-medium bg-[#FDFBF7]" : ""}">
+      <td class="p-3 ${total ? "uppercase text-[10px] tracking-[0.15em]" : ""}">${esc(p.label)}</td>
+      <td class="p-3 text-right">${p.nbCommandes}</td>
+      <td class="p-3 text-right whitespace-nowrap ${key === "ca" ? "font-medium" : ""}">${eur(p.ca)}</td>
+      <td class="p-3 text-right whitespace-nowrap">${eur(p.cout)}${p.caSansCout > 0 ? ` <span class="text-amber-700" title="${esc(eur(p.caSansCout))} de ventes sans prix de revient">*</span>` : ""}</td>
+      <td class="p-3 text-right whitespace-nowrap ${key === "marge" ? "font-medium" : ""} ${p.marge < 0 ? "text-red-700" : ""}">${eur(p.marge)}</td>
+      <td class="p-3 text-right whitespace-nowrap text-[#7F7973]">${p.margePct == null ? "—" : formatPct(p.margePct)}</td>
+    </tr>`;
+  const head = `<thead class="text-[10px] uppercase tracking-[0.15em] text-[#7F7973] border-b border-[#2C2A29]/15">
+      <tr><th class="p-3 font-normal text-left">${c.gran === "global" ? "" : "Période"}</th><th class="p-3 font-normal text-right">Commandes</th>${th("ca", "Chiffre d'affaires")}<th class="p-3 font-normal text-right">Coût de revient</th>${th("marge", "Sans le coût de revient")}<th class="p-3 font-normal text-right">Marge</th></tr>
+    </thead>`;
+  if (c.gran === "global") {
+    $("compta-table").innerHTML = `<div class="overflow-x-auto border border-[#2C2A29]/15 bg-white"><table class="w-full text-xs">${head}<tbody>${row({ ...t, label: c.annee ? `Total ${c.annee}` : "Total, toutes années" }, true)}</tbody></table></div>`;
+  } else {
+    const periods = byPeriod(lines, c.gran).reverse();
+    $("compta-table").innerHTML = periods.length ? `
+      <div class="overflow-x-auto border border-[#2C2A29]/15 bg-white">
+        <table class="w-full text-xs">${head}
+          <tbody class="divide-y divide-[#2C2A29]/10">${periods.map((p) => row(p)).join("")}${row({ ...t, label: "Total" }, true)}</tbody>
+        </table>
+      </div>
+      ${t.caSansCout > 0 ? `<p class="text-[11px] text-[#7F7973] mt-2"><span class="text-amber-700">*</span> période comprenant des ventes sans prix de revient.</p>` : ""}`
+      : `<p class="text-xs text-[#7F7973]">Aucune vente sur cette période.</p>`;
+  }
+
+  // Par pâtisserie
+  $("compta-products-scope").textContent = c.annee ? `(${c.annee})` : "(toutes années)";
+  const prods = byProduct(lines);
+  $("compta-products").innerHTML = prods.length ? `
+    <div class="overflow-x-auto border border-[#2C2A29]/15 bg-white">
+      <table class="w-full text-xs">
+        <thead class="text-[10px] uppercase tracking-[0.15em] text-[#7F7973] border-b border-[#2C2A29]/15">
+          <tr><th class="p-3 font-normal text-left">Pâtisserie</th><th class="p-3 font-normal text-right">Quantité</th>${th("ca", "Chiffre d'affaires")}<th class="p-3 font-normal text-right">Coût de revient</th>${th("marge", "Sans le coût de revient")}<th class="p-3 font-normal text-right">Marge</th><th class="p-3 font-normal text-right">Part du CA</th></tr>
+        </thead>
+        <tbody class="divide-y divide-[#2C2A29]/10">
+          ${prods.map((p) => {
+            const sansCout = p.caSansCout >= p.ca && p.ca > 0;
+            const nom = state.products.find((x) => x.id === p.id)?.nom || p.label;
+            return `<tr>
+              <td class="p-3">${esc(nom)}${sansCout && p.id && state.products.some((x) => x.id === p.id) ? ` <button type="button" data-action="cost-open" data-id="${esc(p.id)}" class="ml-1 text-[10px] uppercase tracking-[0.12em] underline text-amber-700">Saisir le revient</button>` : ""}</td>
+              <td class="p-3 text-right">${p.nbArticles}</td>
+              <td class="p-3 text-right whitespace-nowrap ${key === "ca" ? "font-medium" : ""}">${eur(p.ca)}</td>
+              <td class="p-3 text-right whitespace-nowrap">${sansCout ? `<span class="text-[#7F7973]">inconnu</span>` : eur(p.cout)}</td>
+              <td class="p-3 text-right whitespace-nowrap ${key === "marge" ? "font-medium" : ""} ${p.marge < 0 ? "text-red-700" : ""}">${sansCout ? `<span class="text-[#7F7973]">—</span>` : eur(p.marge)}</td>
+              <td class="p-3 text-right whitespace-nowrap text-[#7F7973]">${sansCout || p.margePct == null ? "—" : formatPct(p.margePct)}</td>
+              <td class="p-3 text-right whitespace-nowrap text-[#7F7973]">${t.ca > 0 ? formatPct((p.ca / t.ca) * 100) : "—"}</td>
+            </tr>`;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>` : `<p class="text-xs text-[#7F7973]">Aucune vente sur cette période.</p>`;
+}
+
+function exportComptaCSV() {
+  const c = state.compta;
+  const { lines } = comptaScope();
+  if (!lines.length) return toast("Aucune vente à exporter");
+  const t = totals(lines);
+  const rows = c.gran === "global" ? [{ ...t, label: c.annee ? `Total ${c.annee}` : "Total" }] : [...byPeriod(lines, c.gran), { ...t, label: "Total" }];
+  const blob = new Blob([toCSV(rows)], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `comptabilite-${c.gran}-${c.annee || "toutes-annees"}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
