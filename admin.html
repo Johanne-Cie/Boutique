@@ -66,6 +66,7 @@
         <button type="button" data-tab="patisseries" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Pâtisseries &amp; Stocks</button>
         <button type="button" data-tab="categories" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Catégories</button>
         <button type="button" data-tab="couts" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Prix de revient</button>
+        <button type="button" data-tab="compta" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Comptabilité</button>
         <button type="button" data-tab="parametres" class="tab-btn pb-3 text-xs uppercase tracking-[0.2em] whitespace-nowrap border-b-2">Paramètres</button>
       </nav>
 
@@ -95,10 +96,16 @@
           <div class="flex flex-wrap gap-3">
             <input type="search" id="clients-search" placeholder="Rechercher (e-mail ou nom)..." class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]" />
             <select id="clients-sort" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+            <button type="button" data-action="clients-bulk-open" class="px-4 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors whitespace-nowrap" title="Masquer d'un coup les clients sans commande, ou avec une seule commande ancienne">Masquer les inactifs&hellip;</button>
             <button type="button" data-action="create-open" class="px-4 py-2 bg-[#2C2A29] text-[#FDFBF7] text-[11px] uppercase tracking-[0.15em] hover:bg-[#43403E] transition-colors whitespace-nowrap">+ Nouvelle commande</button>
           </div>
         </div>
         <p id="clients-error" class="hidden text-xs text-red-700">Lecture des profils clients refusée : déployez les règles Firestore (firestore.rules). Les comptes ayant commandé restent listés.</p>
+        <div id="clients-bulk" class="hidden"></div>
+        <div id="clients-hidden-bar" class="hidden flex flex-wrap items-center justify-between gap-3 text-xs text-[#7F7973]">
+          <label class="flex items-center gap-2 cursor-pointer select-none"><input type="checkbox" id="clients-show-hidden" data-action="clients-show-hidden" class="w-4 h-4 accent-[#2C2A29]" /> <span>Afficher les clients masqués <span id="clients-hidden-count"></span></span></label>
+          <span id="clients-hidden-hint"></span>
+        </div>
         <div id="clients-detail" class="hidden"></div>
         <div id="clients-list"></div>
       </div>
@@ -375,6 +382,45 @@
         <div id="costs-table"></div>
       </div>
 
+      <!-- COMPTABILITÉ : ventes par période, avec ou sans le coût de revient (js/compta.js) -->
+      <div id="tab-compta" class="hidden space-y-6">
+        <div class="space-y-2">
+          <h2 class="font-serif text-2xl">Comptabilité</h2>
+          <p class="text-xs text-[#7F7973] max-w-3xl leading-relaxed">Ventes des commandes acceptées (ni refusées, ni annulées), au montant réellement facturé : remises fidélité, prix modifiés et modifications de commande compris. « Sans le coût de revient » retire de chaque vente le prix de revient en vigueur à sa date (onglet « Prix de revient »). Données privées, calculées dans votre navigateur.</p>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+          <div>
+            <span class="lbl">Vue</span>
+            <div id="compta-gran" class="flex border border-[#2C2A29]/25 text-[11px] uppercase tracking-[0.15em]"></div>
+          </div>
+          <div>
+            <span class="lbl">Montant</span>
+            <div id="compta-montant" class="flex border border-[#2C2A29]/25 text-[11px] uppercase tracking-[0.15em]"></div>
+          </div>
+          <div>
+            <label class="lbl" for="compta-annee">Année</label>
+            <select id="compta-annee" data-action="compta-annee" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+          </div>
+          <div>
+            <label class="lbl" for="compta-dateref">Dater les ventes à la</label>
+            <select id="compta-dateref" data-action="compta-dateref" class="px-3 py-2 text-xs border border-[#2C2A29]/30 bg-[#FDFBF7] focus:outline-none focus:border-[#2C2A29]"></select>
+          </div>
+          <label class="flex items-center gap-2 text-xs pb-2 cursor-pointer select-none"><input type="checkbox" id="compta-attente" data-action="compta-attente" class="w-4 h-4 accent-[#2C2A29]" /> Inclure les commandes en attente</label>
+          <button type="button" data-action="compta-csv" class="ml-auto px-4 py-2 border border-[#2C2A29] text-[11px] uppercase tracking-[0.15em] hover:bg-[#2C2A29] hover:text-[#FDFBF7] transition-colors whitespace-nowrap">Exporter (CSV)</button>
+        </div>
+        <div id="compta-summary" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+        <p id="compta-warning" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 p-3 leading-relaxed"></p>
+        <div id="compta-chart-wrap" class="bg-white border border-[#2C2A29]/15 p-5 sm:p-6 space-y-3">
+          <h3 id="compta-chart-title" class="font-serif text-xl"></h3>
+          <div id="compta-chart"></div>
+        </div>
+        <div id="compta-table"></div>
+        <div class="space-y-3">
+          <h3 class="font-serif text-2xl">Par pâtisserie <span id="compta-products-scope" class="font-sans text-xs text-[#7F7973] ml-2"></span></h3>
+          <div id="compta-products"></div>
+        </div>
+      </div>
+
       <!-- PARAMÈTRES -->
       <div id="tab-parametres" class="hidden space-y-8">
         <h2 class="font-serif text-2xl">Paramètres</h2>
@@ -491,7 +537,8 @@
     .inp:focus { outline:none; border-color:#2C2A29; }
     .tab-btn { border-color:transparent; color:#7F7973; }
     .tab-btn.is-active { border-color:#2C2A29; color:#2C2A29; font-weight:500; }
-    .order-view-btn.is-active { background:#2C2A29; color:#FDFBF7; }
+    .order-view-btn.is-active, .seg-btn.is-active { background:#2C2A29; color:#FDFBF7; }
+    .clients-row-hidden { opacity:.55; }
     .tab-row.is-dragging { opacity:.4; }
     .tab-row.drop-before { box-shadow: inset 0 2px 0 #2C2A29; }
     .tab-row.drop-after { box-shadow: inset 0 -2px 0 #2C2A29; }
